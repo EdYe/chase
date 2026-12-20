@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chase 3D — 立體西洋棋</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <header class="hud-top">
+        <div class="brand">
+          <span class="brand-mark">♛</span>
+          <div>
+            <h1>Chase 3D</h1>
+            <p class="subtitle">立體西洋棋 · AI 對弈</p>
+          </div>
+        </div>
+
+        <div id="status-pill" class="status-pill">
+          <span id="status-dot" class="status-dot white"></span>
+          <span id="status-text">輪到白方</span>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-bgm" class="icon-btn" title="切換背景音樂">♫ 音樂</button>
+          <button id="btn-sfx" class="icon-btn" title="切換音效">✦ 音效</button>
+          <button id="btn-flip" class="icon-btn" title="翻轉視角">↻ 視角</button>
+          <button id="btn-undo" class="icon-btn" title="悔棋">↶ 悔棋</button>
+          <button id="btn-restart" class="icon-btn accent" title="重新開始">新局</button>
+        </div>
+      </header>
+
+      <aside class="hud-side">
+        <section class="panel">
+          <label class="panel-label" for="select-difficulty">AI 難度</label>
+          <select id="select-difficulty">
+            <option value="1">入門（輕鬆對弈）</option>
+            <option value="2" selected>進階（均衡思考）</option>
+            <option value="3">大師（深度計算）</option>
+          </select>
+
+          <label class="panel-label" for="select-side">執棋陣營</label>
+          <select id="select-side">
+            <option value="w" selected>白方（先手）</option>
+            <option value="b">黑方（後手）</option>
+          </select>
+        </section>
+
+        <section class="panel">
+          <div class="panel-label">音量</div>
+          <input id="volume-slider" type="range" min="0" max="100" value="65" />
+        </section>
+
+        <section class="panel captured-panel">
+          <div class="panel-label">戰利品</div>
+          <div class="captured-row">
+            <span class="captured-side">白</span>
+            <div id="captured-by-white" class="captured-list"></div>
+          </div>
+          <div class="captured-row">
+            <span class="captured-side">黑</span>
+            <div id="captured-by-black" class="captured-list"></div>
+          </div>
+        </section>
+
+        <section class="panel history-panel">
+          <div class="panel-label">棋譜</div>
+          <div id="move-history" class="move-history"></div>
+        </section>
+      </aside>
+
+      <div id="capture-banner" class="capture-banner hidden">
+        <span id="capture-banner-icon"></span>
+        <span id="capture-banner-text"></span>
+      </div>
+
+      <div id="audio-prompt" class="audio-prompt">
+        點擊棋盤開始對弈並啟用背景音樂
+      </div>
+
+      <div id="promotion-modal" class="modal hidden">
+        <div class="modal-card">
+          <h2>兵的升變</h2>
+          <p>選擇要升變的棋子</p>
+          <div class="promo-grid">
+            <button data-promo="q">♛<span>皇后</span></button>
+            <button data-promo="r">♜<span>城堡</span></button>
+            <button data-promo="b">♝<span>主教</span></button>
+            <button data-promo="n">♞<span>騎士</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="gameover-modal" class="modal hidden">
+        <div class="modal-card">
+          <h2 id="gameover-title">對局結束</h2>
+          <p id="gameover-desc"></p>
+          <button id="btn-play-again" class="primary-btn">再來一局</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
