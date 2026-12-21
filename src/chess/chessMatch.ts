@@ -1,5 +1,12 @@
 import { Chess, type Move, type Square } from 'chess.js';
-import type { AIRequest, AIResponse, Difficulty, PieceColor, PieceType } from '../types';
+import type {
+  AIRequest,
+  AIResponse,
+  Difficulty,
+  PieceColor,
+  PieceType,
+  ReviewMoveInput,
+} from '../types';
 import { findSquareOfPiece } from './boardLayout';
 
 export interface MoveDescriptor {
@@ -120,6 +127,7 @@ export class ChessMatch {
   }
 
   applyAIResponse(response: AIResponse): MatchActionResult {
+    if (response.type !== 'move') return { type: 'noop' };
     if (response.id !== this.aiRequestId) return { type: 'noop' };
     this.aiThinking = false;
 
@@ -148,10 +156,25 @@ export class ChessMatch {
     }
     this.aiThinking = true;
     return {
+      type: 'move',
       id: ++this.aiRequestId,
       fen: this.game.fen(),
       difficulty: this.difficulty,
     };
+  }
+
+  getReviewMoves(): ReviewMoveInput[] {
+    const history = this.game.history({ verbose: true });
+    return history.map((m) => ({
+      fenBefore: m.before,
+      fenAfter: m.after,
+      from: m.from,
+      to: m.to,
+      promotion: m.promotion as PieceType | undefined,
+      san: m.san,
+      color: m.color,
+      piece: m.piece,
+    }));
   }
 
   undo(): MatchActionResult {

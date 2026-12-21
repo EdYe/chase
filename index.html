@@ -28,6 +28,7 @@
           <button id="btn-sfx" class="icon-btn" title="切換音效">✦ 音效</button>
           <button id="btn-flip" class="icon-btn" title="翻轉視角">↻ 視角</button>
           <button id="btn-undo" class="icon-btn" title="悔棋">↶ 悔棋</button>
+          <button id="btn-review" class="icon-btn" title="覆盤檢討">◎ 覆盤</button>
           <button id="btn-restart" class="icon-btn accent" title="重新開始">新局</button>
         </div>
       </header>
@@ -94,11 +95,59 @@
         </div>
       </div>
 
+      <aside id="review-panel" class="review-panel hidden">
+        <div class="review-header">
+          <div>
+            <h2>覆盤檢討</h2>
+            <p id="review-subtitle" class="subtitle">正在分析棋局...</p>
+          </div>
+          <button id="btn-close-review" class="icon-btn">關閉</button>
+        </div>
+
+        <div id="review-loading" class="review-loading">
+          AI 正在逐手檢討，請稍候...
+        </div>
+
+        <div id="review-body" class="review-body hidden">
+          <div class="review-score-row">
+            <div class="accuracy-box">
+              <span class="accuracy-label">準確率</span>
+              <span id="review-accuracy" class="accuracy-value">--%</span>
+            </div>
+            <div class="review-counts">
+              <span class="badge best">最佳 <b id="cnt-best">0</b></span>
+              <span class="badge inaccuracy">不精確 <b id="cnt-inaccuracy">0</b></span>
+              <span class="badge mistake">失誤 <b id="cnt-mistake">0</b></span>
+              <span class="badge blunder">大錯 <b id="cnt-blunder">0</b></span>
+            </div>
+          </div>
+
+          <p id="review-tip" class="review-tip"></p>
+
+          <svg id="review-graph" class="review-graph" viewBox="0 0 280 72" preserveAspectRatio="none"></svg>
+
+          <div class="review-controls">
+            <button id="rev-start" class="icon-btn" title="起始局面">⏮</button>
+            <button id="rev-prev" class="icon-btn" title="上一步">◀</button>
+            <button id="rev-next" class="icon-btn" title="下一步">▶</button>
+            <button id="rev-end" class="icon-btn" title="終局">⏭</button>
+            <button id="rev-blunder" class="icon-btn accent" title="跳至最大失誤">最大失誤</button>
+          </div>
+
+          <div id="review-current" class="review-current"></div>
+
+          <div id="review-list" class="review-list"></div>
+        </div>
+      </aside>
+
       <div id="gameover-modal" class="modal hidden">
         <div class="modal-card">
           <h2 id="gameover-title">對局結束</h2>
           <p id="gameover-desc"></p>
-          <button id="btn-play-again" class="primary-btn">再來一局</button>
+          <div class="modal-actions">
+            <button id="btn-review-modal" class="icon-btn review-cta">覆盤檢討</button>
+            <button id="btn-play-again" class="primary-btn">再來一局</button>
+          </div>
         </div>
       </div>
     </div>

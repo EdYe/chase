@@ -1,9 +1,18 @@
 import './style.css';
+import { Chess } from 'chess.js';
 import { SoundEngine } from './audio/soundEngine';
+import { findSquareOfPiece } from './chess/boardLayout';
 import { ChessMatch, type MatchSnapshot, type MoveDescriptor } from './chess/chessMatch';
 import { getPieceGlyph, getPieceProfile } from './chess/pieceProfile';
 import { ChessScene } from './scene/chessScene';
-import type { AIResponse, Difficulty, PieceColor, PieceType } from './types';
+import type {
+  AIResponse,
+  Difficulty,
+  GameReviewReport,
+  MoveQuality,
+  PieceColor,
+  PieceType,
+} from './types';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const statusPill = document.getElementById('status-pill') as HTMLDivElement;
@@ -13,6 +22,7 @@ const btnBgm = document.getElementById('btn-bgm') as HTMLButtonElement;
 const btnSfx = document.getElementById('btn-sfx') as HTMLButtonElement;
 const btnFlip = document.getElementById('btn-flip') as HTMLButtonElement;
 const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
+const btnReview = document.getElementById('btn-review') as HTMLButtonElement;
 const btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
 const selectDifficulty = document.getElementById('select-difficulty') as HTMLSelectElement;
 const selectSide = document.getElementById('select-side') as HTMLSelectElement;
@@ -28,7 +38,37 @@ const promotionModal = document.getElementById('promotion-modal') as HTMLDivElem
 const gameoverModal = document.getElementById('gameover-modal') as HTMLDivElement;
 const gameoverTitle = document.getElementById('gameover-title') as HTMLHeadingElement;
 const gameoverDesc = document.getElementById('gameover-desc') as HTMLParagraphElement;
+const btnReviewModal = document.getElementById('btn-review-modal') as HTMLButtonElement;
 const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
+const reviewPanel = document.getElementById('review-panel') as HTMLElement;
+const reviewSubtitle = document.getElementById('review-subtitle') as HTMLParagraphElement;
+const reviewLoading = document.getElementById('review-loading') as HTMLDivElement;
+const reviewBody = document.getElementById('review-body') as HTMLDivElement;
+const reviewAccuracy = document.getElementById('review-accuracy') as HTMLSpanElement;
+const cntBest = document.getElementById('cnt-best') as HTMLElement;
+const cntInaccuracy = document.getElementById('cnt-inaccuracy') as HTMLElement;
+const cntMistake = document.getElementById('cnt-mistake') as HTMLElement;
+const cntBlunder = document.getElementById('cnt-blunder') as HTMLElement;
+const reviewTip = document.getElementById('review-tip') as HTMLParagraphElement;
+const reviewGraph = document.getElementById('review-graph') as unknown as SVGSVGElement;
+const reviewCurrent = document.getElementById('review-current') as HTMLDivElement;
+const reviewList = document.getElementById('review-list') as HTMLDivElement;
+const btnCloseReview = document.getElementById('btn-close-review') as HTMLButtonElement;
+const revStart = document.getElementById('rev-start') as HTMLButtonElement;
+const revPrev = document.getElementById('rev-prev') as HTMLButtonElement;
+const revNext = document.getElementById('rev-next') as HTMLButtonElement;
+const revEnd = document.getElementById('rev-end') as HTMLButtonElement;
+const revBlunder = document.getElementById('rev-blunder') as HTMLButtonElement;
+
+const QUALITY_LABELS: Record<MoveQuality, string> = {
+  best: '最佳',
+  good: '不錯',
+  inaccuracy: '不精確',
+  mistake: '失誤',
+  blunder: '大錯',
+};
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const match = new ChessMatch();
 const scene = new ChessScene(canvas);
@@ -39,6 +79,10 @@ let viewSide: PieceColor = 'w';
 let bgmEnabled = true;
 let sfxEnabled = true;
 let bannerTimer: number | null = null;
+let reviewMode = false;
+let reviewRequestId = 0;
+let currentReport: GameReviewReport | null = null;
+let reviewIndex = 0;
 
 function ensureAudioUnlocked(): void {
   if (!sound.isUnlocked()) {
@@ -154,6 +198,136 @@ function animateMove(move: MoveDescriptor): void {
   });
 }
 
+function formatEval(cp: number): string {
+  const pawns = cp / 100;
+  return pawns > 0 ? `+${pawns.toFixed(1)}` : pawns.toFixed(1);
+}
+
+function renderReviewGraph(report: GameReviewReport): void {
+  const w = 280;
+  const h = 72;
+  const points: number[] = [0, ...report.moves.map((m) => m.evalAfter)];
+  const stepX = points.length > 1 ? w / (points.length - 1) : w;
+  const toY = (cp: number) => h / 2 - (Math.max(-1000, Math.min(1000, cp)) / 1000) * (h * 0.44);
+
+  const lineCoords = points.map((cp, i) => `${(i * stepX).toFixed(1)},${toY(cp).toFixed(1)}`).join(' ');
+  const areaCoords = `0,${h / 2} ${lineCoords} ${w},${h / 2}`;
+  const activeX = (reviewIndex * stepX).toFixed(1);
+
+  reviewGraph.innerHTML = `
+    <line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="3 3" />
+    <polygon points="${areaCoords}" fill="rgba(228,193,122,0.18)" />
+    <polyline points="${lineCoords}" fill="none" stroke="#f0d088" stroke-width="2" />
+    <line x1="${activeX}" y1="0" x2="${activeX}" y2="${h}" stroke="#62d5a7" stroke-width="1.5" />
+  `;
+}
+
+function selectReviewIndex(index: number): void {
+  if (!currentReport) return;
+  reviewIndex = Math.max(0, Math.min(currentReport.moves.length, index));
+
+  if (reviewIndex === 0) {
+    scene.syncBoard(new Chess(START_FEN));
+    scene.setHighlights(null, [], null, null);
+    reviewCurrent.textContent = '起始局面 — 使用下方按鈕或清單逐步檢討。';
+  } else {
+    const entry = currentReport.moves[reviewIndex - 1];
+    const preview = new Chess(entry.fenAfter);
+    const checkSq = preview.inCheck() ? findSquareOfPiece(preview.board(), 'k', preview.turn()) : null;
+    scene.syncBoard(preview);
+    scene.setHighlights(null, [], { from: entry.from, to: entry.to }, checkSq);
+
+    const moveNo = Math.floor((entry.ply - 1) / 2) + 1;
+    const sideLabel = entry.color === 'w' ? '白方' : '黑方';
+    const qualityLabel = QUALITY_LABELS[entry.quality];
+    const lossText = entry.loss > 0 ? `（損失 ${(entry.loss / 100).toFixed(1)}）` : '';
+    const altText =
+      entry.bestMove && entry.quality !== 'best'
+        ? `<br/>建議改走：<b>${entry.bestMove.san}</b>（${getPieceProfile(entry.bestMove.piece).nameZh} ${entry.bestMove.from} → ${entry.bestMove.to}）`
+        : '<br/>這是引擎評估的最佳走法！';
+
+    reviewCurrent.innerHTML =
+      `第 ${moveNo} 回合 · ${sideLabel} <b>${entry.san}</b> ` +
+      `<span class="badge ${entry.quality}">${qualityLabel}</span>${lossText}` +
+      `<br/>局面評估：${formatEval(entry.evalBefore)} → <b>${formatEval(entry.evalAfter)}</b>` +
+      altText;
+  }
+
+  reviewList.querySelectorAll('.review-item').forEach((el, idx) => {
+    el.classList.toggle('active', idx + 1 === reviewIndex);
+  });
+  const activeItem = reviewList.querySelector('.review-item.active');
+  if (activeItem) {
+    activeItem.scrollIntoView({ block: 'nearest' });
+  }
+
+  renderReviewGraph(currentReport);
+}
+
+function renderReviewReport(report: GameReviewReport): void {
+  currentReport = report;
+  reviewLoading.classList.add('hidden');
+  reviewBody.classList.remove('hidden');
+
+  const sideZh = report.playerSide === 'w' ? '白方' : '黑方';
+  reviewSubtitle.textContent = `你的陣營：${sideZh} · 共 ${report.moves.length} 步`;
+  reviewAccuracy.textContent = `${report.accuracy}%`;
+  cntBest.textContent = String(report.counts.best);
+  cntInaccuracy.textContent = String(report.counts.inaccuracy);
+  cntMistake.textContent = String(report.counts.mistake);
+  cntBlunder.textContent = String(report.counts.blunder);
+  reviewTip.textContent = report.summaryTip;
+
+  reviewList.innerHTML = '';
+  report.moves.forEach((m, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'review-item';
+    const moveNo = Math.floor(i / 2) + 1;
+    const prefix = m.color === 'w' ? `${moveNo}.` : `${moveNo}…`;
+    const alt = m.bestMove && m.quality !== 'best' ? `改 ${m.bestMove.san}` : '';
+    btn.innerHTML =
+      `<span class="ply">${prefix}</span>` +
+      `<span class="san">${m.san}</span>` +
+      `<span class="alt">${alt}</span>` +
+      `<span class="badge ${m.quality}">${QUALITY_LABELS[m.quality]}</span>`;
+    btn.addEventListener('click', () => selectReviewIndex(i + 1));
+    reviewList.appendChild(btn);
+  });
+
+  revBlunder.disabled = report.biggestBlunderPly === null;
+  selectReviewIndex(report.biggestBlunderPly ?? report.moves.length);
+}
+
+function openReview(): void {
+  const moves = match.getReviewMoves();
+  if (moves.length === 0) return;
+
+  reviewMode = true;
+  currentReport = null;
+  gameoverModal.classList.add('hidden');
+  reviewPanel.classList.remove('hidden');
+  reviewLoading.classList.remove('hidden');
+  reviewBody.classList.add('hidden');
+  reviewSubtitle.textContent = `正在分析 ${moves.length} 步棋...`;
+
+  const id = ++reviewRequestId;
+  aiWorker.postMessage({
+    type: 'review',
+    id,
+    moves,
+    playerSide: match.getPlayerSide(),
+  });
+}
+
+function closeReview(): void {
+  if (!reviewMode) return;
+  reviewMode = false;
+  reviewRequestId++;
+  reviewPanel.classList.add('hidden');
+  scene.syncBoard(match.getGame());
+  renderHUD(match.getSnapshot());
+}
+
 function handleActionResult(result: ReturnType<ChessMatch['clickSquare']>): void {
   switch (result.type) {
     case 'noop':
@@ -168,6 +342,7 @@ function handleActionResult(result: ReturnType<ChessMatch['clickSquare']>): void
       animateMove(result.move);
       return;
     case 'reset':
+      closeReview();
       promotionModal.classList.add('hidden');
       gameoverModal.classList.add('hidden');
       captureBanner.classList.add('hidden');
@@ -184,12 +359,18 @@ function handleActionResult(result: ReturnType<ChessMatch['clickSquare']>): void
 }
 
 aiWorker.onmessage = (event: MessageEvent<AIResponse>) => {
-  handleActionResult(match.applyAIResponse(event.data));
+  const data = event.data;
+  if (data.type === 'review') {
+    if (!reviewMode || data.id !== reviewRequestId) return;
+    renderReviewReport(data.report);
+    return;
+  }
+  handleActionResult(match.applyAIResponse(data));
 };
 
 scene.onSquareClick = (square) => {
   ensureAudioUnlocked();
-  if (scene.isAnimating()) return;
+  if (scene.isAnimating() || reviewMode) return;
   handleActionResult(match.clickSquare(square));
 };
 
@@ -221,10 +402,29 @@ btnFlip.addEventListener('click', () => {
 });
 
 btnUndo.addEventListener('click', () => {
-  if (scene.isAnimating()) return;
+  if (scene.isAnimating() || reviewMode) return;
   const res = match.undo();
   scene.syncBoard(match.getGame());
   handleActionResult(res);
+});
+
+btnReview.addEventListener('click', () => {
+  if (reviewMode) closeReview();
+  else openReview();
+});
+
+btnReviewModal.addEventListener('click', openReview);
+btnCloseReview.addEventListener('click', closeReview);
+revStart.addEventListener('click', () => selectReviewIndex(0));
+revPrev.addEventListener('click', () => selectReviewIndex(reviewIndex - 1));
+revNext.addEventListener('click', () => selectReviewIndex(reviewIndex + 1));
+revEnd.addEventListener('click', () => {
+  if (currentReport) selectReviewIndex(currentReport.moves.length);
+});
+revBlunder.addEventListener('click', () => {
+  if (currentReport?.biggestBlunderPly !== null && currentReport?.biggestBlunderPly !== undefined) {
+    selectReviewIndex(currentReport.biggestBlunderPly);
+  }
 });
 
 btnRestart.addEventListener('click', () => {

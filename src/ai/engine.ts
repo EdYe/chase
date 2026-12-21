@@ -1,5 +1,13 @@
 import { Chess, type Move } from 'chess.js';
-import type { Difficulty, PieceType } from '../types';
+import type {
+  Difficulty,
+  GameReviewReport,
+  MoveQuality,
+  PieceColor,
+  PieceType,
+  ReviewMoveEntry,
+  ReviewMoveInput,
+} from '../types';
 
 const MATE_SCORE = 100000;
 const INFINITY_SCORE = 1000000;
@@ -398,15 +406,36 @@ const DIFFICULTY_CONFIG: Record<Difficulty, SearchConfig> = {
 };
 
 export function findBestMove(fen: string, difficulty: Difficulty): Move | null {
+  return searchPosition(fen, DIFFICULTY_CONFIG[difficulty] ?? DIFFICULTY_CONFIG[2]).move;
+}
+
+const REVIEW_SEARCH_CONFIG: SearchConfig = {
+  maxDepth: 3,
+  timeBudgetMs: 260,
+  useQuiescence: true,
+  jitter: 0,
+};
+
+function searchPosition(
+  fen: string,
+  cfg: SearchConfig,
+): { move: Move | null; score: number } {
   const game = new Chess(fen);
   const rootMoves = game.moves({ verbose: true });
-  if (rootMoves.length === 0) return null;
-  if (rootMoves.length === 1) return rootMoves[0];
+  if (rootMoves.length === 0) {
+    if (game.isCheckmate()) return { move: null, score: -MATE_SCORE };
+    return { move: null, score: 0 };
+  }
+  if (rootMoves.length === 1) {
+    game.move(rootMoves[0]);
+    const evalScore = -evaluateBoard(game);
+    return { move: rootMoves[0], score: evalScore };
+  }
 
-  const cfg = DIFFICULTY_CONFIG[difficulty] ?? DIFFICULTY_CONFIG[2];
   const ctx = new SearchContext(performance.now() + cfg.timeBudgetMs);
 
   let bestMove = rootMoves[0];
+  let bestScore = evaluateBoard(game);
   let bestMoveKey = moveKey(bestMove);
 
   for (let depth = 1; depth <= cfg.maxDepth; depth++) {
@@ -442,13 +471,138 @@ export function findBestMove(fen: string, difficulty: Difficulty): Move | null {
     }
 
     bestMove = iterBestMove;
+    bestScore = iterBestScore;
     bestMoveKey = moveKey(bestMove);
 
-    // Stop early if forced mate found
     if (iterBestScore >= MATE_SCORE - 20) {
       break;
     }
   }
 
-  return bestMove;
+  return { move: bestMove, score: bestScore };
+}
+
+function classifyLoss(loss: number, matchedBest: boolean): MoveQuality {
+  if (matchedBest || loss <= 15) return 'best';
+  if (loss <= 60) return 'good';
+  if (loss <= 150) return 'inaccuracy';
+  if (loss <= 300) return 'mistake';
+  return 'blunder';
+}
+
+function toWhitePerspective(scoreForSide: number, sideToMove: PieceColor): number {
+  return sideToMove === 'w' ? scoreForSide : -scoreForSide;
+}
+
+function clampEvalForDisplay(cp: number): number {
+  if (cp > MATE_SCORE - 200) return 1500;
+  if (cp < -MATE_SCORE + 200) return -1500;
+  return Math.max(-1500, Math.min(1500, cp));
+}
+
+function buildSummaryTip(
+  counts: Record<MoveQuality, number>,
+  avgLoss: number,
+  biggestBlunder: ReviewMoveEntry | null,
+): string {
+  if (counts.blunder > 0 && biggestBlunder) {
+    const moveNo = Math.floor((biggestBlunder.ply - 1) / 2) + 1;
+    const alt = biggestBlunder.bestMove ? `，改走 ${biggestBlunder.bestMove.san} 會更穩` : '';
+    return `本局關鍵轉折在第 ${moveNo} 回合（${biggestBlunder.san}）${alt}。落子前先確認對手下一手是否有將軍或吃子。`;
+  }
+  if (counts.mistake > 0) {
+    return `整體判斷不錯，只有 ${counts.mistake} 次較明顯失誤。點擊右側標記「失誤」的回合，比較建議走法。`;
+  }
+  if (avgLoss <= 30) {
+    return '非常紮實的一局，幾乎沒有明顯漏洞。可以試著挑戰更高難度！';
+  }
+  return `有 ${counts.inaccuracy} 次不精確著手，試著在前中盤多控制中心格與保護無守備的棋子。`;
+}
+
+export function reviewGame(moves: ReviewMoveInput[], playerSide: PieceColor): GameReviewReport {
+  const counts: Record<MoveQuality, number> = {
+    best: 0,
+    good: 0,
+    inaccuracy: 0,
+    mistake: 0,
+    blunder: 0,
+  };
+
+  const reviewed: ReviewMoveEntry[] = [];
+  let totalPlayerLoss = 0;
+  let playerMoveCount = 0;
+  let biggestBlunder: ReviewMoveEntry | null = null;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    const before = searchPosition(m.fenBefore, REVIEW_SEARCH_CONFIG);
+    const afterResp = searchPosition(m.fenAfter, {
+      ...REVIEW_SEARCH_CONFIG,
+      maxDepth: 2,
+      timeBudgetMs: 140,
+    });
+
+    const evalBeforeSide = before.score;
+    const evalAfterSide = -afterResp.score;
+    const matchedBest = Boolean(
+      before.move && before.move.from === m.from && before.move.to === m.to,
+    );
+    const rawLoss = matchedBest ? 0 : Math.max(0, evalBeforeSide - evalAfterSide);
+    const clampedLoss = Math.min(1200, rawLoss);
+    const quality = classifyLoss(clampedLoss, matchedBest);
+
+    const evalBeforeWhite = clampEvalForDisplay(toWhitePerspective(evalBeforeSide, m.color));
+    const afterTurn: PieceColor = m.color === 'w' ? 'b' : 'w';
+    const evalAfterWhite = clampEvalForDisplay(toWhitePerspective(afterResp.score, afterTurn));
+
+    const entry: ReviewMoveEntry = {
+      ply: i + 1,
+      san: m.san,
+      color: m.color,
+      from: m.from,
+      to: m.to,
+      fenAfter: m.fenAfter,
+      evalBefore: evalBeforeWhite,
+      evalAfter: evalAfterWhite,
+      loss: Math.round(clampedLoss),
+      quality,
+      bestMove: before.move
+        ? {
+            from: before.move.from,
+            to: before.move.to,
+            san: before.move.san,
+            piece: before.move.piece,
+          }
+        : null,
+    };
+
+    reviewed.push(entry);
+
+    if (m.color === playerSide) {
+      counts[quality]++;
+      playerMoveCount++;
+      totalPlayerLoss += Math.min(500, clampedLoss);
+      if (!biggestBlunder || entry.loss > biggestBlunder.loss) {
+        if (entry.quality === 'blunder' || entry.quality === 'mistake') {
+          biggestBlunder = entry;
+        }
+      }
+    }
+  }
+
+  const avgLoss = playerMoveCount > 0 ? Math.round(totalPlayerLoss / playerMoveCount) : 0;
+  const accuracy =
+    playerMoveCount > 0
+      ? Math.max(5, Math.min(100, Math.round(103.16 * Math.exp(-0.0085 * avgLoss))))
+      : 100;
+
+  return {
+    moves: reviewed,
+    playerSide,
+    accuracy,
+    avgLoss,
+    counts,
+    biggestBlunderPly: biggestBlunder ? biggestBlunder.ply : null,
+    summaryTip: buildSummaryTip(counts, avgLoss, biggestBlunder),
+  };
 }
