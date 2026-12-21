@@ -109,7 +109,7 @@ export class PalaceGarden {
     this.group.add(mainWalk);
 
     const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(34, 0.12, 5.4), stone);
-    crossWalk.position.set(0, -0.6, 0);
+    crossWalk.position.set(0, -0.605, 0);
     crossWalk.receiveShadow = true;
     this.group.add(crossWalk);
 

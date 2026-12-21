@@ -153,7 +153,7 @@ export class ChessScene {
     frameGroup.add(plinth);
 
     const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SIZE + 0.24, 0.14, BOARD_SIZE + 0.24),
+      new THREE.BoxGeometry(BOARD_SIZE + 0.24, 0.1, BOARD_SIZE + 0.24),
       new THREE.MeshStandardMaterial({ color: 0xd9b35f, roughness: 0.28, metalness: 0.82 }),
     );
     trim.position.y = -0.07;
@@ -205,19 +205,19 @@ export class ChessScene {
     for (let i = 0; i < 8; i++) {
       const offset = (i - 3.5) * SQUARE_SIZE;
       const fBottom = makeLabel(files[i].toUpperCase());
-      fBottom.position.set(offset, -0.09, BOARD_HALF + 0.34);
+      fBottom.position.set(offset, -0.085, BOARD_HALF + 0.34);
       this.scene.add(fBottom);
 
       const fTop = makeLabel(files[i].toUpperCase());
-      fTop.position.set(offset, -0.09, -BOARD_HALF - 0.34);
+      fTop.position.set(offset, -0.085, -BOARD_HALF - 0.34);
       this.scene.add(fTop);
 
       const rLeft = makeLabel(String(8 - i));
-      rLeft.position.set(-BOARD_HALF - 0.34, -0.09, offset);
+      rLeft.position.set(-BOARD_HALF - 0.34, -0.085, offset);
       this.scene.add(rLeft);
 
       const rRight = makeLabel(String(8 - i));
-      rRight.position.set(BOARD_HALF + 0.34, -0.09, offset);
+      rRight.position.set(BOARD_HALF + 0.34, -0.085, offset);
       this.scene.add(rRight);
     }
   }
