@@ -1,0 +1,75 @@
+# Chase 3D — 立體西洋棋
+
+免安裝的 3D 網頁西洋棋遊戲，可與 AI 對弈，具備各棋子專屬的吃子破壞動畫與即時合成的背景音樂、特效音效。
+
+**線上遊玩**：<https://edye.github.io/chase/>
+
+## 特色
+
+- **程序化 3D 棋盤與棋子**：以 Three.js（WebGL2）即時生成大理石／黑曜石質感與金屬飾環的西洋棋子，並支援 `OrbitControls` 拖曳旋轉與縮放視角。
+- **專屬吃子破壞動畫**：每種棋子吃子時都有不同的攻擊軌跡、碎片飛散物理、衝擊波、光束或能量環與鏡頭震動。
+- **Web Worker AI**：將 Alpha-Beta 搜尋與位置權重表（PST）放在獨立執行緒，提供「入門」、「進階」、「大師」3 段難度，不卡住 3D 畫面。
+- **即時合成音效與背景音樂**：使用 Web Audio API 產生豎琴與墊音背景音樂，以及移動、吃子破壞、將軍與勝負音效，無需外部音檔。
+- **繁體中文介面**：支援執白／執黑切換、翻轉視角、悔棋、升變選單、音量與音樂／音效獨立開關、戰利品與棋譜紀錄。
+
+## 吃子特效一覽
+
+| 棋子 | 動作與破壞效果 |
+| --- | --- |
+| 兵（Pawn） | 快速突刺斬破，碎片飛散 |
+| 騎士（Knight） | 高拋物線躍空重踏，重低音衝擊波 |
+| 主教（Bishop） | 降下斜線光刃裁決，再滑入落點 |
+| 城堡（Rook） | 後退蓄力衝撞粉碎，強烈震動 |
+| 皇后（Queen） | 升空旋轉並釋放能量環，大幅度碎裂 |
+| 國王（King） | 王者壓制撞擊，雙層衝擊波 |
+
+## 本機開發
+
+需求：Node.js 22+（或相容版本）與 npm。
+
+```bash
+npm install
+npm run dev
+```
+
+啟動後開啟終端機顯示的網址（預設為 `http://localhost:5173`），點擊棋盤任意位置即可開始對弈並啟用音訊。
+
+### 建置與預覽
+
+```bash
+npm run build
+npm run preview
+```
+
+正式建置輸出位於 `dist/`（未壓縮約 629 KB，gzip 約 168 KB）。
+
+## 技術架構
+
+- **Vite + TypeScript**
+- **Three.js**（WebGL2 渲染、`OrbitControls`）
+- **chess.js**（完整西洋棋規則驗證、將軍／將殺／和局、過路兵與升變）
+- **Web Worker**（AI 搜尋執行緒）
+- **Web Audio API**（程序化背景音樂與音效）
+
+## 專案結構
+
+```text
+src/
+  main.ts            遊戲流程、HUD 綁定與 Worker 通訊
+  types.ts           共用型別與繁體中文名稱對照
+  style.css          玻璃擬態介面樣式
+  ai/worker.ts       Minimax + Alpha-Beta AI
+  audio/soundEngine.ts  Web Audio 背景音樂與音效合成
+  chess/boardCoords.ts  棋盤格與 3D 世界座標轉換
+  scene/pieces.ts    6 種立體棋子幾何建模
+  scene/captureFx.ts 碎片物理、衝擊波、光束與震動特效
+  scene/chessScene.ts Three.js 場景、燈光、互動與動畫
+```
+
+## 自動部署
+
+專案透過 [.github/workflows/deploy.yml](.github/workflows/deploy.yml) 在每次推送到 `main` 分支時自動建置並部署至 GitHub Pages。
+
+## 授權
+
+本專案採用 [LICENSE](LICENSE) 授權條款。
