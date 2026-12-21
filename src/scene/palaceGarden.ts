@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOARD_SIZE } from '../chess/boardCoords';
+import { BOARD_SIZE, ELEVATIONS } from '../chess/boardLayout';
 
 interface BannerRef {
   mesh: THREE.Mesh;
@@ -98,24 +98,24 @@ export class PalaceGarden {
 
     // Wide manicured palace lawn
     const lawn = new THREE.Mesh(new THREE.CylinderGeometry(42, 42, 0.4, 64), grass);
-    lawn.position.y = -0.82;
+    lawn.position.y = ELEVATIONS.lawnTop - 0.2;
     lawn.receiveShadow = true;
     this.group.add(lawn);
 
     // Stone walkway leading toward palace & side paths
-    const mainWalk = new THREE.Mesh(new THREE.BoxGeometry(BOARD_SIZE * 0.85, 0.12, 34), stone);
-    mainWalk.position.set(0, -0.6, -2);
+    const mainWalk = new THREE.Mesh(new THREE.BoxGeometry(BOARD_SIZE * 0.85, ELEVATIONS.mainWalkHeight, 34), stone);
+    mainWalk.position.set(0, ELEVATIONS.mainWalkCenterY, -2);
     mainWalk.receiveShadow = true;
     this.group.add(mainWalk);
 
-    const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(34, 0.12, 5.4), stone);
-    crossWalk.position.set(0, -0.605, 0);
+    const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(34, ELEVATIONS.mainWalkHeight, 5.4), stone);
+    crossWalk.position.set(0, ELEVATIONS.crossWalkCenterY, 0);
     crossWalk.receiveShadow = true;
     this.group.add(crossWalk);
 
     // Grand marble courtyard circle under the board
-    const terrace = new THREE.Mesh(new THREE.CylinderGeometry(7.9, 8.3, 0.28, 48), marble);
-    terrace.position.y = -0.48;
+    const terrace = new THREE.Mesh(new THREE.CylinderGeometry(7.9, 8.3, ELEVATIONS.terraceHeight, 48), marble);
+    terrace.position.y = ELEVATIONS.terraceCenterY;
     terrace.receiveShadow = true;
     this.group.add(terrace);
   }

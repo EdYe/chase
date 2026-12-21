@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { facingYaw } from '../chess/boardLayout';
 import type { PieceColor, PieceType } from '../types';
 
 interface FactionMats {
@@ -501,7 +502,7 @@ export function createPieceMesh(type: PieceType, color: PieceColor): THREE.Group
   }
 
   // White faces -Z (toward rank 8), Black faces +Z (toward rank 1)
-  group.rotation.y = color === 'w' ? 0 : Math.PI;
+  group.rotation.y = facingYaw(color);
   group.userData = { pieceType: type, pieceColor: color };
   return group;
 }

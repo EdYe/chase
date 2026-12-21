@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getPieceProfile } from '../chess/pieceProfile';
 import type { PieceColor, PieceType } from '../types';
 import { getPiecePalette } from './pieces';
 
@@ -51,8 +52,9 @@ export class CaptureFXManager {
     attackDir?: THREE.Vector3,
   ): void {
     const palette = getPiecePalette(victimColor);
-    const count = attackerType === 'q' ? 42 : attackerType === 'r' ? 34 : attackerType === 'n' ? 30 : 24;
-    const speedBase = attackerType === 'q' ? 5.8 : attackerType === 'r' ? 5.3 : attackerType === 'n' ? 5.0 : 4.2;
+    const profile = getPieceProfile(attackerType);
+    const count = profile.shardCount;
+    const speedBase = profile.shardSpeed;
 
     const shardGeo = new THREE.TetrahedronGeometry(0.11, 0);
     const chunkGeo = new THREE.BoxGeometry(0.12, 0.16, 0.1);
@@ -82,8 +84,8 @@ export class CaptureFXManager {
 
       const angle = Math.random() * Math.PI * 2;
       const horiz = (0.35 + Math.random() * 0.85) * speedBase;
-      const vx = Math.cos(angle) * horiz + (dir && (attackerType === 'p' || attackerType === 'r' || attackerType === 'k') ? dir.x * 2.8 : 0);
-      const vz = Math.sin(angle) * horiz + (dir && (attackerType === 'p' || attackerType === 'r' || attackerType === 'k') ? dir.z * 2.8 : 0);
+      const vx = Math.cos(angle) * horiz + (dir && profile.directionalShatter ? dir.x * 2.8 : 0);
+      const vz = Math.sin(angle) * horiz + (dir && profile.directionalShatter ? dir.z * 2.8 : 0);
       const vy =
         attackerType === 'b'
           ? 2.2 + Math.random() * 4.2
@@ -99,30 +101,16 @@ export class CaptureFXManager {
         ),
         life: 0,
         maxLife: 0.95 + Math.random() * 0.6,
-        gravityScale: attackerType === 'b' ? 0.45 : 1.0,
+        gravityScale: profile.shardGravityScale,
       });
     }
 
-    const ringColor =
-      attackerType === 'b'
-        ? 0x7fd4ff
-        : attackerType === 'q'
-          ? 0xffcf70
-          : attackerType === 'k'
-            ? 0xffe49e
-            : attackerType === 'r'
-              ? 0xff8b5a
-              : attackerType === 'n'
-                ? 0xffae66
-                : 0xe6f2ff;
-
-    this.spawnRing(position, ringColor, attackerType === 'q' ? 3.1 : 2.2, 0.52);
-    if (attackerType === 'q' || attackerType === 'k') {
+    this.spawnRing(position, profile.ringColor, profile.ringMaxScale, 0.52);
+    if (profile.doubleRing) {
       this.spawnRing(position, 0xffffff, 2.0, 0.36);
     }
 
-    this.shakeIntensity =
-      attackerType === 'q' ? 0.3 : attackerType === 'r' ? 0.28 : attackerType === 'n' ? 0.24 : attackerType === 'k' ? 0.22 : 0.14;
+    this.shakeIntensity = profile.shakeIntensity;
   }
 
   spawnRing(position: THREE.Vector3, color: number, maxScale: number, maxLife: number, y = 0.04): void {

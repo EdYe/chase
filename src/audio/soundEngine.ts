@@ -1,3 +1,4 @@
+import { getPieceProfile } from '../chess/pieceProfile';
 import type { PieceType } from '../types';
 
 const CHORD_PROGRESSION = [
@@ -271,37 +272,19 @@ export class SoundEngine {
       });
     };
 
-    switch (attacker) {
-      case 'p':
-        impactBass(260, 75, 0.24, 0.36);
-        this.createNoiseBurst(0.22, now, 1800, 0.32);
-        shimmerChord([520, 680], 0.02, 0.3, 0.1);
-        break;
-      case 'n':
-        impactBass(180, 48, 0.42, 0.55);
-        this.createNoiseBurst(0.32, now, 620, 0.42);
-        shimmerChord([293.66, 440, 587.33], 0.04, 0.48, 0.14);
-        break;
-      case 'b':
-        shimmerChord([659.25, 987.77, 1318.5], 0, 0.55, 0.18);
-        this.createNoiseBurst(0.28, now, 2800, 0.26);
-        impactBass(320, 110, 0.3, 0.3);
-        break;
-      case 'r':
-        impactBass(130, 38, 0.55, 0.65);
-        this.createNoiseBurst(0.45, now, 420, 0.5);
-        this.createNoiseBurst(0.3, now + 0.08, 1100, 0.25);
-        break;
-      case 'q':
-        impactBass(200, 42, 0.62, 0.62);
-        this.createNoiseBurst(0.4, now, 1400, 0.42);
-        shimmerChord([523.25, 659.25, 783.99, 1046.5], 0.02, 0.85, 0.2);
-        break;
-      case 'k':
-        impactBass(160, 45, 0.55, 0.58);
-        this.createNoiseBurst(0.35, now, 900, 0.38);
-        shimmerChord([261.63, 392.0, 523.25], 0.05, 0.78, 0.2);
-        break;
+    const { sfx } = getPieceProfile(attacker);
+    impactBass(sfx.bassStart, sfx.bassEnd, sfx.bassDuration, sfx.bassVol);
+    this.createNoiseBurst(sfx.noiseDuration, now + (sfx.noiseDelay ?? 0), sfx.noiseFreq, sfx.noiseVol);
+    if (sfx.secondaryNoise) {
+      this.createNoiseBurst(
+        sfx.secondaryNoise.duration,
+        now + sfx.secondaryNoise.delay,
+        sfx.secondaryNoise.freq,
+        sfx.secondaryNoise.vol,
+      );
+    }
+    if (sfx.chord) {
+      shimmerChord(sfx.chord, sfx.chordDelay ?? 0, sfx.chordDuration ?? 0.4, sfx.chordVol ?? 0.14);
     }
 
     // Subtle glass/stone shatter tail

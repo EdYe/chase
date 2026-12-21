@@ -1,17 +1,9 @@
 import './style.css';
-import { Chess, type Move, type Square } from 'chess.js';
 import { SoundEngine } from './audio/soundEngine';
+import { ChessMatch, type MatchSnapshot, type MoveDescriptor } from './chess/chessMatch';
+import { getPieceGlyph, getPieceProfile } from './chess/pieceProfile';
 import { ChessScene } from './scene/chessScene';
-import {
-  CAPTURE_DESCRIPTIONS,
-  PIECE_GLYPHS,
-  PIECE_NAMES_ZH,
-  type AIRequest,
-  type AIResponse,
-  type Difficulty,
-  type PieceColor,
-  type PieceType,
-} from './types';
+import type { AIResponse, Difficulty, PieceColor, PieceType } from './types';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const statusPill = document.getElementById('status-pill') as HTMLDivElement;
@@ -38,22 +30,15 @@ const gameoverTitle = document.getElementById('gameover-title') as HTMLHeadingEl
 const gameoverDesc = document.getElementById('gameover-desc') as HTMLParagraphElement;
 const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
 
-const game = new Chess();
+const match = new ChessMatch();
 const scene = new ChessScene(canvas);
 const sound = new SoundEngine();
 const aiWorker = new Worker(new URL('./ai/worker.ts', import.meta.url), { type: 'module' });
 
-let playerSide: PieceColor = 'w';
 let viewSide: PieceColor = 'w';
-let difficulty: Difficulty = 2;
-let selectedSquare: Square | null = null;
-let lastMove: { from: string; to: string } | null = null;
-let aiRequestId = 0;
-let aiThinking = false;
 let bgmEnabled = true;
 let sfxEnabled = true;
 let bannerTimer: number | null = null;
-let pendingPromotion: { from: Square; to: Square } | null = null;
 
 function ensureAudioUnlocked(): void {
   if (!sound.isUnlocked()) {
@@ -62,93 +47,46 @@ function ensureAudioUnlocked(): void {
   }
 }
 
-function findKingInCheck(): string | null {
-  if (!game.inCheck()) return null;
-  const turn = game.turn();
-  const board = game.board();
-  const files = 'abcdefgh';
-  for (let r = 0; r < 8; r++) {
-    for (let f = 0; f < 8; f++) {
-      const p = board[r][f];
-      if (p && p.type === 'k' && p.color === turn) {
-        return `${files[f]}${8 - r}`;
-      }
-    }
-  }
-  return null;
-}
+function renderHUD(snap: MatchSnapshot): void {
+  scene.setHighlights(snap.selectedSquare, snap.legalTargets, snap.lastMove, snap.checkSquare);
 
-function getLegalTargets(square: Square): Array<{ square: string; isCapture: boolean }> {
-  const moves = game.moves({ square, verbose: true });
-  return moves.map((m) => ({
-    square: m.to,
-    isCapture: Boolean(m.captured),
-  }));
-}
+  statusDot.className = `status-dot ${snap.turn === 'w' ? 'white' : 'black'}`;
+  statusPill.classList.toggle('check', snap.inCheck);
 
-function updateHighlights(): void {
-  const legal = selectedSquare ? getLegalTargets(selectedSquare) : [];
-  scene.setHighlights(selectedSquare, legal, lastMove, findKingInCheck());
-}
-
-function updateStatusUI(): void {
-  const turn = game.turn();
-  statusDot.className = `status-dot ${turn === 'w' ? 'white' : 'black'}`;
-  statusPill.classList.toggle('check', game.inCheck());
-
-  if (game.isCheckmate()) {
-    const winner = turn === 'w' ? '黑方' : '白方';
+  if (snap.isCheckmate) {
+    const winner = snap.winnerColor === 'w' ? '白方' : '黑方';
     statusText.textContent = `將殺 · ${winner}獲勝`;
-    return;
-  }
-  if (game.isDraw()) {
+  } else if (snap.isDraw) {
     statusText.textContent = '和局';
-    return;
-  }
-  if (aiThinking) {
+  } else if (snap.aiThinking) {
     statusText.textContent = 'AI 思考中...';
-    return;
-  }
-  const sideLabel = turn === 'w' ? '白方' : '黑方';
-  statusText.textContent = game.inCheck() ? `將軍！輪到${sideLabel}` : `輪到${sideLabel}`;
-}
-
-function updateCapturedUI(): void {
-  const history = game.history({ verbose: true });
-  const byWhite: string[] = [];
-  const byBlack: string[] = [];
-
-  for (const move of history) {
-    if (!move.captured) continue;
-    const victimColor: PieceColor = move.color === 'w' ? 'b' : 'w';
-    const glyph = PIECE_GLYPHS[victimColor][move.captured];
-    if (move.color === 'w') byWhite.push(glyph);
-    else byBlack.push(glyph);
+  } else {
+    const sideLabel = snap.turn === 'w' ? '白方' : '黑方';
+    statusText.textContent = snap.inCheck ? `將軍！輪到${sideLabel}` : `輪到${sideLabel}`;
   }
 
-  capturedByWhite.textContent = byWhite.join('');
-  capturedByBlack.textContent = byBlack.join('');
-}
+  capturedByWhite.textContent = snap.capturedByWhite.map((p) => getPieceGlyph(p.color, p.type)).join('');
+  capturedByBlack.textContent = snap.capturedByBlack.map((p) => getPieceGlyph(p.color, p.type)).join('');
 
-function updateHistoryUI(): void {
-  const history = game.history();
   moveHistoryEl.innerHTML = '';
-  for (let i = 0; i < history.length; i += 2) {
+  for (let i = 0; i < snap.history.length; i += 2) {
     const num = document.createElement('span');
     num.className = 'num';
     num.textContent = `${Math.floor(i / 2) + 1}.`;
     const w = document.createElement('span');
-    w.textContent = history[i] ?? '';
+    w.textContent = snap.history[i] ?? '';
     const b = document.createElement('span');
-    b.textContent = history[i + 1] ?? '';
+    b.textContent = snap.history[i + 1] ?? '';
     moveHistoryEl.append(num, w, b);
   }
   moveHistoryEl.scrollTop = moveHistoryEl.scrollHeight;
 }
 
 function showCaptureBanner(attacker: PieceType, victim: PieceType, color: PieceColor): void {
-  captureBannerIcon.textContent = PIECE_GLYPHS[color][attacker];
-  captureBannerText.textContent = `${PIECE_NAMES_ZH[attacker]} · ${CAPTURE_DESCRIPTIONS[attacker]} ${PIECE_NAMES_ZH[victim]}`;
+  const atk = getPieceProfile(attacker);
+  const vic = getPieceProfile(victim);
+  captureBannerIcon.textContent = getPieceGlyph(color, attacker);
+  captureBannerText.textContent = `${atk.nameZh} · ${atk.skillNameZh} ${vic.nameZh}`;
   captureBanner.classList.remove('hidden');
 
   if (bannerTimer !== null) window.clearTimeout(bannerTimer);
@@ -157,184 +95,109 @@ function showCaptureBanner(attacker: PieceType, victim: PieceType, color: PieceC
   }, 1650);
 }
 
-function checkGameOver(): boolean {
-  if (!game.isGameOver()) return false;
+function showGameOverIfNeeded(snap: MatchSnapshot): void {
+  if (!snap.isGameOver) return;
 
-  if (game.isCheckmate()) {
-    const winnerColor: PieceColor = game.turn() === 'w' ? 'b' : 'w';
-    const playerWon = winnerColor === playerSide;
+  if (snap.isCheckmate) {
+    const playerWon = snap.winnerColor === snap.playerSide;
     gameoverTitle.textContent = playerWon ? '勝利！將殺對手' : '對局結束 · 落敗';
-    gameoverDesc.textContent = `${winnerColor === 'w' ? '白方' : '黑方'}成功完成將殺。`;
+    gameoverDesc.textContent = `${snap.winnerColor === 'w' ? '白方' : '黑方'}成功完成將殺。`;
     sound.playGameOver(playerWon);
   } else {
     gameoverTitle.textContent = '和局';
-    gameoverDesc.textContent = game.isStalemate()
-      ? '雙方形成逼和。'
-      : '棋局達成和局條件。';
+    gameoverDesc.textContent = snap.isStalemate ? '雙方形成逼和。' : '棋局達成和局條件。';
     sound.playGameOver(false);
   }
 
   gameoverModal.classList.remove('hidden');
-  return true;
 }
 
-function executeMove(move: Move): void {
-  const capturedType = move.captured as PieceType | undefined;
-  const victimColor: PieceColor | null = capturedType ? (move.color === 'w' ? 'b' : 'w') : null;
-  let capturedSquare: string | null = null;
-  if (move.flags.includes('e')) {
-    const file = move.to[0];
-    const rank = move.color === 'w' ? parseInt(move.to[1], 10) - 1 : parseInt(move.to[1], 10) + 1;
-    capturedSquare = `${file}${rank}`;
-  }
-
-  selectedSquare = null;
-  lastMove = { from: move.from, to: move.to };
-  updateHighlights();
+function animateMove(move: MoveDescriptor): void {
+  renderHUD(match.getSnapshot());
 
   scene.animateMove({
     from: move.from,
     to: move.to,
-    attackerType: move.piece,
-    attackerColor: move.color,
-    capturedSquare,
-    victimColor,
+    attackerType: move.attackerType,
+    attackerColor: move.attackerColor,
+    capturedSquare: move.capturedSquare,
+    victimColor: move.victimColor,
     onImpact: () => {
-      if (capturedType) {
-        sound.playCapture(move.piece);
-        showCaptureBanner(move.piece, capturedType, move.color);
+      if (move.capturedType) {
+        sound.playCapture(move.attackerType);
+        showCaptureBanner(move.attackerType, move.capturedType, move.attackerColor);
       }
     },
     onComplete: () => {
-      if (!capturedType) {
+      if (!move.capturedType) {
         sound.playMove();
       }
-      scene.syncBoard(game);
-      updateHighlights();
-      updateCapturedUI();
-      updateHistoryUI();
-      updateStatusUI();
+      scene.syncBoard(match.getGame());
+      const snap = match.getSnapshot();
+      renderHUD(snap);
 
-      if (game.inCheck() && !game.isCheckmate()) {
+      if (snap.inCheck && !snap.isCheckmate) {
         sound.playCheck();
       }
 
-      if (!checkGameOver() && game.turn() !== playerSide) {
-        requestAIMove();
+      if (snap.isGameOver) {
+        showGameOverIfNeeded(snap);
+        return;
+      }
+
+      const aiReq = match.createAIRequestIfNeeded();
+      if (aiReq) {
+        renderHUD(match.getSnapshot());
+        aiWorker.postMessage(aiReq);
       }
     },
   });
 }
 
-function tryPlayerMove(from: Square, to: Square, promotion?: PieceType): void {
-  if (!promotion) {
-    const moves = game.moves({ square: from, verbose: true });
-    const needsPromo = moves.some((m) => m.to === to && Boolean(m.promotion));
-    if (needsPromo) {
-      pendingPromotion = { from, to };
+function handleActionResult(result: ReturnType<ChessMatch['clickSquare']>): void {
+  switch (result.type) {
+    case 'noop':
+      return;
+    case 'selection-changed':
+      renderHUD(match.getSnapshot());
+      return;
+    case 'promotion-needed':
       promotionModal.classList.remove('hidden');
       return;
-    }
+    case 'moved':
+      animateMove(result.move);
+      return;
+    case 'reset':
+      promotionModal.classList.add('hidden');
+      gameoverModal.classList.add('hidden');
+      captureBanner.classList.add('hidden');
+      scene.clearEffects();
+      scene.syncBoard(match.getGame());
+      viewSide = match.getPlayerSide();
+      scene.setCameraForSide(viewSide);
+      renderHUD(match.getSnapshot());
+      if (result.aiRequest) {
+        aiWorker.postMessage(result.aiRequest);
+      }
+      return;
   }
-
-  const move = game.move({ from, to, promotion: promotion ?? 'q' });
-  if (move) {
-    executeMove(move);
-  }
-}
-
-function requestAIMove(): void {
-  if (game.isGameOver() || game.turn() === playerSide) return;
-  aiThinking = true;
-  updateStatusUI();
-
-  const req: AIRequest = {
-    id: ++aiRequestId,
-    fen: game.fen(),
-    difficulty,
-  };
-  aiWorker.postMessage(req);
 }
 
 aiWorker.onmessage = (event: MessageEvent<AIResponse>) => {
-  const { id, move } = event.data;
-  if (id !== aiRequestId) return;
-  aiThinking = false;
-
-  if (!move || game.isGameOver()) {
-    updateStatusUI();
-    return;
-  }
-
-  const applied = game.move({
-    from: move.from,
-    to: move.to,
-    promotion: move.promotion ?? 'q',
-  });
-  if (applied) {
-    executeMove(applied);
-  } else {
-    updateStatusUI();
-  }
+  handleActionResult(match.applyAIResponse(event.data));
 };
 
 scene.onSquareClick = (square) => {
   ensureAudioUnlocked();
-  if (scene.isAnimating() || aiThinking || game.isGameOver()) return;
-  if (game.turn() !== playerSide) return;
-
-  const sq = square as Square;
-  if (selectedSquare) {
-    const legal = getLegalTargets(selectedSquare);
-    if (legal.some((t) => t.square === sq)) {
-      tryPlayerMove(selectedSquare, sq);
-      return;
-    }
-  }
-
-  const piece = game.get(sq);
-  if (piece && piece.color === playerSide) {
-    selectedSquare = selectedSquare === sq ? null : sq;
-  } else {
-    selectedSquare = null;
-  }
-  updateHighlights();
+  if (scene.isAnimating()) return;
+  handleActionResult(match.clickSquare(square));
 };
-
-function startNewGame(): void {
-  aiRequestId++;
-  aiThinking = false;
-  pendingPromotion = null;
-  selectedSquare = null;
-  lastMove = null;
-  promotionModal.classList.add('hidden');
-  gameoverModal.classList.add('hidden');
-  captureBanner.classList.add('hidden');
-
-  game.reset();
-  scene.clearEffects();
-  scene.syncBoard(game);
-  viewSide = playerSide;
-  scene.setCameraForSide(viewSide);
-  updateHighlights();
-  updateCapturedUI();
-  updateHistoryUI();
-  updateStatusUI();
-
-  if (game.turn() !== playerSide) {
-    requestAIMove();
-  }
-}
 
 promotionModal.querySelectorAll('button[data-promo]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const promo = (btn as HTMLButtonElement).dataset.promo as PieceType;
     promotionModal.classList.add('hidden');
-    if (pendingPromotion) {
-      const { from, to } = pendingPromotion;
-      pendingPromotion = null;
-      tryPlayerMove(from, to, promo);
-    }
+    handleActionResult(match.choosePromotion(promo));
   });
 });
 
@@ -359,42 +222,27 @@ btnFlip.addEventListener('click', () => {
 
 btnUndo.addEventListener('click', () => {
   if (scene.isAnimating()) return;
-  aiRequestId++;
-  aiThinking = false;
-  selectedSquare = null;
-
-  game.undo();
-  if (game.turn() !== playerSide) {
-    game.undo();
-  }
-  const hist = game.history({ verbose: true });
-  const prev = hist[hist.length - 1];
-  lastMove = prev ? { from: prev.from, to: prev.to } : null;
-
-  scene.syncBoard(game);
-  updateHighlights();
-  updateCapturedUI();
-  updateHistoryUI();
-  updateStatusUI();
+  const res = match.undo();
+  scene.syncBoard(match.getGame());
+  handleActionResult(res);
 });
 
 btnRestart.addEventListener('click', () => {
   ensureAudioUnlocked();
-  startNewGame();
+  handleActionResult(match.reset());
 });
 
 btnPlayAgain.addEventListener('click', () => {
   ensureAudioUnlocked();
-  startNewGame();
+  handleActionResult(match.reset());
 });
 
 selectDifficulty.addEventListener('change', () => {
-  difficulty = parseInt(selectDifficulty.value, 10) as Difficulty;
+  match.setDifficulty(parseInt(selectDifficulty.value, 10) as Difficulty);
 });
 
 selectSide.addEventListener('change', () => {
-  playerSide = selectSide.value as PieceColor;
-  startNewGame();
+  handleActionResult(match.setPlayerSide(selectSide.value as PieceColor));
 });
 
 volumeSlider.addEventListener('input', () => {
@@ -403,4 +251,4 @@ volumeSlider.addEventListener('input', () => {
 
 window.addEventListener('pointerdown', ensureAudioUnlocked, { once: true });
 
-startNewGame();
+handleActionResult(match.reset());

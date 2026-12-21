@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Chess } from 'chess.js';
-import { BOARD_HALF, BOARD_SIZE, SQUARE_SIZE, indicesToSquare, squareToWorld } from '../chess/boardCoords';
+import {
+  BOARD_HALF,
+  BOARD_SIZE,
+  ELEVATIONS,
+  FILES,
+  SQUARE_SIZE,
+  facingYaw,
+  indicesToSquare,
+  squareToWorld,
+} from '../chess/boardLayout';
+import { getPieceProfile } from '../chess/pieceProfile';
 import type { PieceColor, PieceType } from '../types';
 import { CaptureFXManager } from './captureFx';
 import { PalaceGarden } from './palaceGarden';
@@ -144,19 +154,19 @@ export class ChessScene {
     const frameGroup = new THREE.Group();
 
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SIZE + 1.25, 0.48, BOARD_SIZE + 1.25),
+      new THREE.BoxGeometry(BOARD_SIZE + 1.25, ELEVATIONS.plinthHeight, BOARD_SIZE + 1.25),
       new THREE.MeshStandardMaterial({ color: 0xede5d7, roughness: 0.42, metalness: 0.06 }),
     );
-    plinth.position.y = -0.34;
+    plinth.position.y = ELEVATIONS.plinthCenterY;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
     frameGroup.add(plinth);
 
     const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SIZE + 0.24, 0.1, BOARD_SIZE + 0.24),
+      new THREE.BoxGeometry(BOARD_SIZE + 0.24, ELEVATIONS.trimHeight, BOARD_SIZE + 0.24),
       new THREE.MeshStandardMaterial({ color: 0xd9b35f, roughness: 0.28, metalness: 0.82 }),
     );
-    trim.position.y = -0.07;
+    trim.position.y = ELEVATIONS.trimCenterY;
     trim.receiveShadow = true;
     frameGroup.add(trim);
 
@@ -164,14 +174,14 @@ export class ChessScene {
 
     const lightMat = new THREE.MeshStandardMaterial({ color: 0xf4ede0, roughness: 0.34, metalness: 0.04 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x3b5949, roughness: 0.38, metalness: 0.08 });
-    const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE, 0.1, SQUARE_SIZE);
+    const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE, ELEVATIONS.tileHeight, SQUARE_SIZE);
 
     for (let rank = 0; rank < 8; rank++) {
       for (let file = 0; file < 8; file++) {
         const square = indicesToSquare(file, rank);
         const isLight = (file + rank) % 2 === 1;
         const tile = new THREE.Mesh(tileGeo, isLight ? lightMat : darkMat);
-        const pos = squareToWorld(square, -0.05);
+        const pos = squareToWorld(square, ELEVATIONS.tileCenterY);
         tile.position.copy(pos);
         tile.receiveShadow = true;
         tile.userData = { square };
@@ -184,7 +194,6 @@ export class ChessScene {
   }
 
   private addBoardLabels(): void {
-    const files = 'abcdefgh';
     const makeLabel = (text: string): THREE.Mesh => {
       const c = document.createElement('canvas');
       c.width = 64;
@@ -204,20 +213,20 @@ export class ChessScene {
 
     for (let i = 0; i < 8; i++) {
       const offset = (i - 3.5) * SQUARE_SIZE;
-      const fBottom = makeLabel(files[i].toUpperCase());
-      fBottom.position.set(offset, -0.085, BOARD_HALF + 0.34);
+      const fBottom = makeLabel(FILES[i].toUpperCase());
+      fBottom.position.set(offset, ELEVATIONS.labelY, BOARD_HALF + 0.34);
       this.scene.add(fBottom);
 
-      const fTop = makeLabel(files[i].toUpperCase());
-      fTop.position.set(offset, -0.085, -BOARD_HALF - 0.34);
+      const fTop = makeLabel(FILES[i].toUpperCase());
+      fTop.position.set(offset, ELEVATIONS.labelY, -BOARD_HALF - 0.34);
       this.scene.add(fTop);
 
       const rLeft = makeLabel(String(8 - i));
-      rLeft.position.set(-BOARD_HALF - 0.34, -0.085, offset);
+      rLeft.position.set(-BOARD_HALF - 0.34, ELEVATIONS.labelY, offset);
       this.scene.add(rLeft);
 
       const rRight = makeLabel(String(8 - i));
-      rRight.position.set(BOARD_HALF + 0.34, -0.085, offset);
+      rRight.position.set(BOARD_HALF + 0.34, ELEVATIONS.labelY, offset);
       this.scene.add(rRight);
     }
   }
@@ -265,20 +274,20 @@ export class ChessScene {
     };
 
     if (lastMove) {
-      addPlate(lastMove.from, 0xf2ca6b, 0.22);
-      addPlate(lastMove.to, 0xf2ca6b, 0.3);
+      addPlate(lastMove.from, 0xf2ca6b, 0.22, ELEVATIONS.highlightLastMoveY);
+      addPlate(lastMove.to, 0xf2ca6b, 0.3, ELEVATIONS.highlightLastMoveY);
     }
 
     if (selected) {
-      addPlate(selected, 0x62d5a7, 0.36, 0.012);
+      addPlate(selected, 0x62d5a7, 0.36, ELEVATIONS.highlightSelectedY);
     }
 
     if (checkSquare) {
-      addPlate(checkSquare, 0xff4f4f, 0.52, 0.014);
+      addPlate(checkSquare, 0xff4f4f, 0.52, ELEVATIONS.highlightCheckY);
     }
 
     for (const target of legalTargets) {
-      const pos = squareToWorld(target.square, 0.02);
+      const pos = squareToWorld(target.square, ELEVATIONS.highlightLegalY);
       if (target.isCapture) {
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(SQUARE_SIZE * 0.32, SQUARE_SIZE * 0.44, 32),
@@ -319,17 +328,7 @@ export class ChessScene {
     const victimMesh = options.victimColor ? this.pieceMeshes.get(victimSq) ?? null : null;
     const isCapture = Boolean(options.victimColor && victimMesh);
 
-    const duration = isCapture
-      ? options.attackerType === 'q'
-        ? 0.92
-        : options.attackerType === 'r'
-          ? 0.78
-          : options.attackerType === 'n'
-            ? 0.85
-            : options.attackerType === 'b'
-              ? 0.88
-              : 0.72
-      : 0.32;
+    const duration = isCapture ? getPieceProfile(options.attackerType).captureDuration : 0.32;
 
     this.activeAnim = {
       attackerMesh,
@@ -404,7 +403,7 @@ export class ChessScene {
     const t = Math.min(1, anim.elapsed / anim.duration);
     const dir = new THREE.Vector3().subVectors(anim.to, anim.from).normalize();
     const isCapture = Boolean(anim.victimMesh && anim.victimColor);
-    const baseYaw = anim.attackerColor === 'w' ? 0 : Math.PI;
+    const baseYaw = facingYaw(anim.attackerColor);
 
     if (!isCapture) {
       const ease = 1 - Math.pow(1 - t, 3);

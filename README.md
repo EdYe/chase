@@ -56,15 +56,19 @@ npm run preview
 
 ```text
 src/
-  main.ts            遊戲流程、HUD 綁定與 Worker 通訊
-  types.ts           共用型別與繁體中文名稱對照
-  style.css          玻璃擬態介面樣式
-  ai/worker.ts       Minimax + Alpha-Beta AI
-  audio/soundEngine.ts  Web Audio 背景音樂與音效合成
-  chess/boardCoords.ts  棋盤格與 3D 世界座標轉換
-  scene/pieces.ts    6 種立體棋子幾何建模
-  scene/captureFx.ts 碎片物理、衝擊波、光束與震動特效
-  scene/chessScene.ts Three.js 場景、燈光、互動與動畫
+  main.ts                 DOM／Three.js／Worker／音效薄轉接層
+  types.ts                共用基礎型別
+  style.css               玻璃擬態介面樣式
+  ai/engine.ts            純邏輯搜尋引擎（Iterative Deepening + Alpha-Beta + QSearch + TT）
+  ai/worker.ts            Web Worker 訊息轉發
+  audio/soundEngine.ts    Web Audio 背景音樂與音效合成
+  chess/boardLayout.ts    棋盤格座標、Y 軸高度堆疊與朝向單一來源
+  chess/pieceProfile.ts   6 種棋子名稱、符號、技能動畫與音效規格
+  chess/chessMatch.ts     純對局狀態機（選子、合法步、過路兵、升變、悔棋、AI 競態防護）
+  scene/pieces.ts         6 種人型立體棋子幾何建模
+  scene/palaceGarden.ts   皇宮花園場景與動態旗幟／噴泉／花瓣
+  scene/captureFx.ts      碎片物理、衝擊波、光束與震動特效
+  scene/chessScene.ts     Three.js 場景、燈光、互動與技能演出
 ```
 
 ## 自動部署
