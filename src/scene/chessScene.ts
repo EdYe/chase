@@ -4,6 +4,7 @@ import type { Chess } from 'chess.js';
 import { BOARD_HALF, BOARD_SIZE, SQUARE_SIZE, indicesToSquare, squareToWorld } from '../chess/boardCoords';
 import type { PieceColor, PieceType } from '../types';
 import { CaptureFXManager } from './captureFx';
+import { PalaceGarden } from './palaceGarden';
 import { createPieceMesh } from './pieces';
 
 interface ActiveAnimation {
@@ -30,6 +31,7 @@ export class ChessScene {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly fx: CaptureFXManager;
+  private readonly garden: PalaceGarden;
 
   private readonly tileMeshes = new Map<string, THREE.Mesh>();
   private readonly highlightGroup = new THREE.Group();
@@ -54,22 +56,23 @@ export class ChessScene {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x11151d);
-    this.scene.fog = new THREE.FogExp2(0x11151d, 0.028);
+    this.scene.background = new THREE.Color(0x9bc7ea);
+    this.scene.fog = new THREE.FogExp2(0xd9e6f0, 0.014);
 
-    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
-    this.camera.position.set(0, 8.8, 9.6);
+    this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 120);
+    this.camera.position.set(0, 8.6, 10.2);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 19;
+    this.controls.maxDistance = 24;
     this.controls.maxPolarAngle = Math.PI * 0.46;
-    this.controls.minPolarAngle = 0.22;
-    this.controls.target.set(0, 0.3, 0);
+    this.controls.minPolarAngle = 0.18;
+    this.controls.target.set(0, 0.35, 0);
 
     this.setupLights();
+    this.garden = new PalaceGarden(this.scene);
     this.buildBoard();
     this.scene.add(this.highlightGroup);
     this.scene.add(this.piecesGroup);
@@ -115,46 +118,34 @@ export class ChessScene {
   };
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xf6eedf, 0x1d2536, 0.9);
+    const hemi = new THREE.HemisphereLight(0xdff0ff, 0x4b7746, 1.05);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff1d6, 2.2);
-    key.position.set(7, 13, 8);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.near = 2;
-    key.shadow.camera.far = 32;
-    const s = 6.5;
-    key.shadow.camera.left = -s;
-    key.shadow.camera.right = s;
-    key.shadow.camera.top = s;
-    key.shadow.camera.bottom = -s;
-    key.shadow.bias = -0.0004;
-    this.scene.add(key);
+    const sun = new THREE.DirectionalLight(0xfff4d9, 2.35);
+    sun.position.set(11, 18, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 48;
+    const s = 14;
+    sun.shadow.camera.left = -s;
+    sun.shadow.camera.right = s;
+    sun.shadow.camera.top = s;
+    sun.shadow.camera.bottom = -s;
+    sun.shadow.bias = -0.0004;
+    this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x8bb8ff, 0.95);
-    rim.position.set(-8, 7, -7);
+    const rim = new THREE.DirectionalLight(0x9fd0ff, 0.72);
+    rim.position.set(-10, 8, -11);
     this.scene.add(rim);
-
-    const fill = new THREE.PointLight(0xd9a85b, 0.55, 22);
-    fill.position.set(0, 3.5, 0);
-    this.scene.add(fill);
   }
 
   private buildBoard(): void {
     const frameGroup = new THREE.Group();
 
-    const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(16, 16, 0.4, 64),
-      new THREE.MeshStandardMaterial({ color: 0x12161f, roughness: 0.85, metalness: 0.15 }),
-    );
-    floor.position.y = -0.82;
-    floor.receiveShadow = true;
-    frameGroup.add(floor);
-
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SIZE + 1.15, 0.48, BOARD_SIZE + 1.15),
-      new THREE.MeshStandardMaterial({ color: 0x2c1d13, roughness: 0.48, metalness: 0.12 }),
+      new THREE.BoxGeometry(BOARD_SIZE + 1.25, 0.48, BOARD_SIZE + 1.25),
+      new THREE.MeshStandardMaterial({ color: 0xede5d7, roughness: 0.42, metalness: 0.06 }),
     );
     plinth.position.y = -0.34;
     plinth.receiveShadow = true;
@@ -162,8 +153,8 @@ export class ChessScene {
     frameGroup.add(plinth);
 
     const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SIZE + 0.18, 0.12, BOARD_SIZE + 0.18),
-      new THREE.MeshStandardMaterial({ color: 0xc9a156, roughness: 0.3, metalness: 0.82 }),
+      new THREE.BoxGeometry(BOARD_SIZE + 0.24, 0.14, BOARD_SIZE + 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xd9b35f, roughness: 0.28, metalness: 0.82 }),
     );
     trim.position.y = -0.07;
     trim.receiveShadow = true;
@@ -171,8 +162,8 @@ export class ChessScene {
 
     this.scene.add(frameGroup);
 
-    const lightMat = new THREE.MeshStandardMaterial({ color: 0xe3d2b5, roughness: 0.36, metalness: 0.04 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.38, metalness: 0.08 });
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0xf4ede0, roughness: 0.34, metalness: 0.04 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x3b5949, roughness: 0.38, metalness: 0.08 });
     const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE, 0.1, SQUARE_SIZE);
 
     for (let rank = 0; rank < 8; rank++) {
@@ -199,7 +190,7 @@ export class ChessScene {
       c.width = 64;
       c.height = 64;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = '#d9b97a';
+      ctx.fillStyle = '#7d5d28';
       ctx.font = 'bold 34px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -395,6 +386,7 @@ export class ChessScene {
     const t = Math.min(1, anim.elapsed / anim.duration);
     const dir = new THREE.Vector3().subVectors(anim.to, anim.from).normalize();
     const isCapture = Boolean(anim.victimMesh && anim.victimColor);
+    const baseYaw = anim.attackerColor === 'w' ? 0 : Math.PI;
 
     if (!isCapture) {
       const ease = 1 - Math.pow(1 - t, 3);
@@ -451,7 +443,7 @@ export class ChessScene {
             const p = t / 0.52;
             anim.attackerMesh.position.lerpVectors(anim.from, anim.to, p * 0.5);
             anim.attackerMesh.position.y = Math.sin(p * Math.PI * 0.5) * 1.45;
-            anim.attackerMesh.rotation.y = p * Math.PI * 2;
+            anim.attackerMesh.rotation.y = baseYaw + p * Math.PI * 2;
           } else {
             const p = (t - 0.52) / 0.48;
             const ease = p * p;
@@ -461,7 +453,7 @@ export class ChessScene {
               ease,
             );
             anim.attackerMesh.position.y = (1 - ease) * 1.45;
-            anim.attackerMesh.rotation.y = Math.PI * 2 * (1 - p * 0.0);
+            anim.attackerMesh.rotation.y = baseYaw;
             if (t >= 0.68) this.triggerImpact(anim);
           }
           break;
@@ -481,7 +473,7 @@ export class ChessScene {
     if (t >= 1) {
       if (isCapture) this.triggerImpact(anim);
       anim.attackerMesh.position.copy(anim.to);
-      anim.attackerMesh.rotation.set(0, 0, 0);
+      anim.attackerMesh.rotation.set(0, baseYaw, 0);
       const done = anim.onComplete;
       this.activeAnim = null;
       done();
@@ -501,6 +493,7 @@ export class ChessScene {
     }
 
     this.updateAnimation(dt);
+    this.garden.update(dt);
     this.fx.update(dt);
 
     const shake = this.fx.getShakeOffset();
