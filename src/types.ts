@@ -28,10 +28,10 @@ export const PIECE_GLYPHS: Record<PieceColor, Record<PieceType, string>> = {
 };
 
 export const CAPTURE_DESCRIPTIONS: Record<PieceType, string> = {
-  p: '突刺斬破',
-  n: '躍空鐵蹄重擊',
-  b: '斜線光刃裁決',
-  r: '城牆衝撞粉碎',
-  q: '皇權震盪毀滅',
-  k: '王者裁定鎮壓',
+  p: '長槍突刺・破盾',
+  n: '騎槍躍空・重踏',
+  b: '天罰聖光・十字裁決',
+  r: '撼地重鎚・裂地',
+  q: '星輝皇權・劍舞風暴',
+  k: '王者巨劍・制裁斬',
 };

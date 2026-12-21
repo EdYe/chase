@@ -367,12 +367,30 @@ export class ChessScene {
 
     if (anim.victimMesh && anim.victimColor) {
       const fxPos = anim.victimPos ?? anim.to;
+      const attackDir = new THREE.Vector3().subVectors(fxPos, anim.from).normalize();
       this.piecesGroup.remove(anim.victimMesh);
-      this.fx.spawnShatter(fxPos, anim.victimColor, anim.attackerType);
-      if (anim.attackerType === 'b') {
-        this.fx.spawnBishopBeam(fxPos, anim.attackerColor);
-      } else if (anim.attackerType === 'q') {
-        this.fx.spawnQueenAura(fxPos, anim.attackerColor);
+      this.fx.spawnShatter(fxPos, anim.victimColor, anim.attackerType, attackDir);
+
+      switch (anim.attackerType) {
+        case 'p':
+          this.fx.spawnSpearThrust(anim.from, fxPos, anim.attackerColor);
+          break;
+        case 'r':
+          this.fx.spawnGroundCracks(fxPos);
+          break;
+        case 'n':
+          this.fx.spawnDustBurst(fxPos);
+          break;
+        case 'b':
+          this.fx.spawnBishopJudgment(fxPos, anim.attackerColor);
+          break;
+        case 'q':
+          this.fx.spawnQueenVortex(fxPos, anim.attackerColor);
+          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.25);
+          break;
+        case 'k':
+          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.15);
+          break;
       }
       anim.onImpact?.();
     }
@@ -393,57 +411,95 @@ export class ChessScene {
       anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
       anim.attackerMesh.position.y = Math.sin(t * Math.PI) * 0.45;
     } else {
+      const fxPos = anim.victimPos ?? anim.to;
+      // Subtle victim stagger/tremble before impact
+      if (!anim.impactFired && anim.victimMesh && t > 0.18) {
+        const shiver = Math.sin(t * 75) * 0.055;
+        anim.victimMesh.position.set(fxPos.x + shiver, 0, fxPos.z - shiver * 0.6);
+        anim.victimMesh.rotation.x = anim.victimColor === 'w' ? 0.12 : -0.12;
+      }
+
       switch (anim.attackerType) {
-        case 'n': {
-          // High parabolic leap and heavy downward slam
-          const moveT = Math.min(1, t / 0.72);
-          const ease = moveT * moveT * (3 - 2 * moveT);
-          anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
-          const height = moveT < 0.8 ? Math.sin((moveT / 0.8) * Math.PI) * 3.1 : 0;
-          anim.attackerMesh.position.y = height;
-          anim.attackerMesh.rotation.x = Math.sin(moveT * Math.PI) * 0.25;
-          if (t >= 0.56) this.triggerImpact(anim);
-          break;
-        }
-        case 'r': {
-          // Wind back slightly, then heavy ram smash
-          if (t < 0.25) {
-            const p = t / 0.25;
-            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.45);
+        case 'p': {
+          // Foot soldier: crouch windup, then aggressive forward spear lunge
+          if (t < 0.28) {
+            const p = t / 0.28;
+            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.22);
+            anim.attackerMesh.rotation.x = -0.14 * p;
           } else {
-            const p = Math.min(1, (t - 0.25) / 0.35);
+            const p = Math.min(1, (t - 0.28) / 0.36);
             const ease = p * p;
             anim.attackerMesh.position.lerpVectors(
-              anim.from.clone().addScaledVector(dir, -0.45),
+              anim.from.clone().addScaledVector(dir, -0.22),
               anim.to,
               ease,
             );
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.14;
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.35;
+            anim.attackerMesh.rotation.x = 0.28 * Math.sin(p * Math.PI);
+            if (p >= 0.82) this.triggerImpact(anim);
+          }
+          break;
+        }
+        case 'n': {
+          // Mounted cavalry: rear up, parabolic leap overhead, lance dive & hoof slam
+          if (t < 0.2) {
+            const p = t / 0.2;
+            anim.attackerMesh.position.copy(anim.from);
+            anim.attackerMesh.position.y = p * 0.25;
+            anim.attackerMesh.rotation.x = 0.34 * p;
+          } else {
+            const moveT = Math.min(1, (t - 0.2) / 0.56);
+            const ease = moveT * moveT * (3 - 2 * moveT);
+            anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
+            anim.attackerMesh.position.y = Math.sin(moveT * Math.PI) * 3.25;
+            anim.attackerMesh.rotation.x = moveT < 0.45 ? 0.28 : -0.36 * Math.sin(((moveT - 0.45) / 0.55) * Math.PI);
+            if (t >= 0.66) this.triggerImpact(anim);
+          }
+          break;
+        }
+        case 'r': {
+          // Heavy tower guard: brace back, ram forward, jump slightly & slam warhammer down
+          if (t < 0.26) {
+            const p = t / 0.26;
+            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.5);
+            anim.attackerMesh.rotation.x = 0.16 * p;
+          } else {
+            const p = Math.min(1, (t - 0.26) / 0.42);
+            const ease = p * p;
+            anim.attackerMesh.position.lerpVectors(
+              anim.from.clone().addScaledVector(dir, -0.5),
+              anim.to,
+              ease,
+            );
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.62;
+            anim.attackerMesh.rotation.x = -0.35 * Math.sin(p * Math.PI);
             if (p >= 0.88) this.triggerImpact(anim);
           }
           break;
         }
         case 'b': {
-          // Call down radiant beam, then glide into position
-          if (t < 0.48) {
-            const p = t / 0.48;
+          // Cleric: levitate to summon twin sky beams of judgment, then glide gracefully onto the square
+          if (t < 0.5) {
+            const p = t / 0.5;
             anim.attackerMesh.position.copy(anim.from);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.55;
-            if (t >= 0.34) this.triggerImpact(anim);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.72;
+            anim.attackerMesh.rotation.y = baseYaw + Math.sin(p * Math.PI) * 0.22;
+            if (t >= 0.32) this.triggerImpact(anim);
           } else {
-            const p = (t - 0.48) / 0.52;
+            const p = (t - 0.5) / 0.5;
             const ease = 1 - Math.pow(1 - p, 3);
             anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.28;
           }
           break;
         }
         case 'q': {
-          // Majestic rise + spin, energy burst, sweeping strike
+          // Queen: graceful ascent, spinning royal vortex dance, sweeping downward burst
           if (t < 0.52) {
             const p = t / 0.52;
             anim.attackerMesh.position.lerpVectors(anim.from, anim.to, p * 0.5);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI * 0.5) * 1.45;
-            anim.attackerMesh.rotation.y = baseYaw + p * Math.PI * 2;
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI * 0.5) * 1.65;
+            anim.attackerMesh.rotation.y = baseYaw + p * Math.PI * 3;
           } else {
             const p = (t - 0.52) / 0.48;
             const ease = p * p;
@@ -452,19 +508,33 @@ export class ChessScene {
               anim.to,
               ease,
             );
-            anim.attackerMesh.position.y = (1 - ease) * 1.45;
+            anim.attackerMesh.position.y = (1 - ease) * 1.65;
             anim.attackerMesh.rotation.y = baseYaw;
+            anim.attackerMesh.rotation.x = -0.2 * Math.sin(p * Math.PI);
             if (t >= 0.68) this.triggerImpact(anim);
           }
           break;
         }
         default: {
-          // Pawn & King: swift lunge strike
-          const p = Math.min(1, t / 0.65);
-          const ease = p * p;
-          anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
-          anim.attackerMesh.position.y = Math.sin(p * Math.PI) * (anim.attackerType === 'k' ? 1.1 : 0.65);
-          if (t >= 0.54) this.triggerImpact(anim);
+          // King: regal advance, pause briefly upright, decisive overhead greatsword execution slash
+          if (t < 0.38) {
+            const p = t / 0.38;
+            const ease = p * p * (3 - 2 * p);
+            anim.attackerMesh.position.lerpVectors(anim.from, anim.to.clone().addScaledVector(dir, -0.55), ease);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.55;
+            anim.attackerMesh.rotation.x = 0.22 * p;
+          } else {
+            const p = Math.min(1, (t - 0.38) / 0.42);
+            const ease = p * p;
+            anim.attackerMesh.position.lerpVectors(
+              anim.to.clone().addScaledVector(dir, -0.55),
+              anim.to,
+              ease,
+            );
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.32;
+            anim.attackerMesh.rotation.x = -0.34 * Math.sin(p * Math.PI);
+            if (p >= 0.68) this.triggerImpact(anim);
+          }
           break;
         }
       }
