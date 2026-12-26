@@ -28,7 +28,13 @@ interface ActiveAnimation {
   to: THREE.Vector3;
   elapsed: number;
   duration: number;
+  chargeFired: boolean;
+  specialFired: boolean;
   impactFired: boolean;
+  duelYaw: number;
+  victimYaw: number;
+  duelCamPos: THREE.Vector3 | null;
+  duelCamTarget: THREE.Vector3 | null;
   onImpact?: () => void;
   onComplete: () => void;
 }
@@ -50,8 +56,13 @@ export class ChessScene {
 
   private activeAnim: ActiveAnimation | null = null;
   private readonly clock = new THREE.Clock();
-  private baseCamTargetOffset = new THREE.Vector3();
+  private baseCamTargetOffset = new THREE.Vector3(0, 0.35, 0);
   private cameraTargetPos: THREE.Vector3 | null = null;
+  private savedCamPos: THREE.Vector3 | null = null;
+  private savedCamTarget: THREE.Vector3 | null = null;
+  private restoreCamPos: THREE.Vector3 | null = null;
+  private restoreCamTarget: THREE.Vector3 | null = null;
+  private hitStopTimer = 0;
   private rafId = 0;
 
   onSquareClick: (square: string) => void = () => {};
@@ -315,6 +326,7 @@ export class ChessScene {
     attackerColor: PieceColor;
     capturedSquare?: string | null;
     victimColor?: PieceColor | null;
+    onCaptureStart?: () => void;
     onImpact?: () => void;
     onComplete: () => void;
   }): void {
@@ -328,7 +340,42 @@ export class ChessScene {
     const victimMesh = options.victimColor ? this.pieceMeshes.get(victimSq) ?? null : null;
     const isCapture = Boolean(options.victimColor && victimMesh);
 
+    const fromPos = squareToWorld(options.from, 0);
+    const toPos = squareToWorld(options.to, 0);
+    const victimPos = isCapture ? squareToWorld(victimSq, 0) : null;
     const duration = isCapture ? getPieceProfile(options.attackerType).captureDuration : 0.32;
+
+    const attackVec = new THREE.Vector3().subVectors(victimPos ?? toPos, fromPos);
+    const attackDir = attackVec.lengthSq() > 0.0001 ? attackVec.clone().normalize() : new THREE.Vector3(0, 0, -1);
+    const duelYaw = Math.atan2(-attackDir.x, -attackDir.z);
+    const victimYaw = Math.atan2(attackDir.x, attackDir.z);
+
+    let duelCamPos: THREE.Vector3 | null = null;
+    let duelCamTarget: THREE.Vector3 | null = null;
+
+    if (isCapture && victimPos) {
+      // Save current player camera to smoothly restore after the wuxia execution
+      this.savedCamPos = this.restoreCamPos ? this.restoreCamPos.clone() : this.camera.position.clone();
+      this.savedCamTarget = this.restoreCamTarget ? this.restoreCamTarget.clone() : this.baseCamTargetOffset.clone();
+      this.restoreCamPos = null;
+      this.restoreCamTarget = null;
+      this.cameraTargetPos = null;
+      this.controls.enabled = false;
+
+      const mid = fromPos.clone().lerp(victimPos, 0.56);
+      const sideA = new THREE.Vector3(-attackDir.z, 0, attackDir.x);
+      const toCam = new THREE.Vector3().subVectors(this.camera.position, mid);
+      const side = sideA.dot(toCam) >= 0 ? sideA : sideA.clone().negate();
+
+      duelCamPos = mid
+        .clone()
+        .addScaledVector(side, 3.85)
+        .addScaledVector(attackDir, -1.25);
+      duelCamPos.y = 2.75;
+      duelCamTarget = new THREE.Vector3(mid.x, 0.72, mid.z);
+
+      options.onCaptureStart?.();
+    }
 
     this.activeAnim = {
       attackerMesh,
@@ -336,12 +383,18 @@ export class ChessScene {
       attackerType: options.attackerType,
       attackerColor: options.attackerColor,
       victimColor: options.victimColor ?? null,
-      victimPos: isCapture ? squareToWorld(victimSq, 0) : null,
-      from: squareToWorld(options.from, 0),
-      to: squareToWorld(options.to, 0),
+      victimPos,
+      from: fromPos,
+      to: toPos,
       elapsed: 0,
       duration,
+      chargeFired: false,
+      specialFired: false,
       impactFired: false,
+      duelYaw,
+      victimYaw,
+      duelCamPos,
+      duelCamTarget,
       onImpact: options.onImpact,
       onComplete: options.onComplete,
     };
@@ -349,7 +402,11 @@ export class ChessScene {
 
   setCameraForSide(side: PieceColor): void {
     const z = side === 'w' ? 9.6 : -9.6;
+    this.restoreCamPos = null;
+    this.restoreCamTarget = null;
+    this.baseCamTargetOffset.set(0, 0.35, 0);
     this.cameraTargetPos = new THREE.Vector3(0, 8.8, z);
+    this.controls.enabled = true;
   }
 
   isAnimating(): boolean {
@@ -358,6 +415,12 @@ export class ChessScene {
 
   clearEffects(): void {
     this.fx.clear();
+    this.hitStopTimer = 0;
+    this.restoreCamPos = null;
+    this.restoreCamTarget = null;
+    this.savedCamPos = null;
+    this.savedCamTarget = null;
+    this.controls.enabled = true;
   }
 
   private triggerImpact(anim: ActiveAnimation): void {
@@ -368,7 +431,10 @@ export class ChessScene {
       const fxPos = anim.victimPos ?? anim.to;
       const attackDir = new THREE.Vector3().subVectors(fxPos, anim.from).normalize();
       this.piecesGroup.remove(anim.victimMesh);
-      this.fx.spawnShatter(fxPos, anim.victimColor, anim.attackerType, attackDir);
+      this.fx.spawnShatter(fxPos, anim.victimColor, anim.attackerType, attackDir, anim.attackerColor);
+
+      // Brief wuxia hit-stop freeze frame for visceral martial arts impact
+      this.hitStopTimer = 0.11;
 
       switch (anim.attackerType) {
         case 'p':
@@ -379,16 +445,17 @@ export class ChessScene {
           break;
         case 'n':
           this.fx.spawnDustBurst(fxPos);
+          this.fx.spawnSpearThrust(anim.from, fxPos, anim.attackerColor);
           break;
         case 'b':
           this.fx.spawnBishopJudgment(fxPos, anim.attackerColor);
           break;
         case 'q':
           this.fx.spawnQueenVortex(fxPos, anim.attackerColor);
-          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.25);
+          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.32);
           break;
         case 'k':
-          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.15);
+          this.fx.spawnSlashArc(fxPos, attackDir, anim.attackerColor, 1.28);
           break;
       }
       anim.onImpact?.();
@@ -401,7 +468,8 @@ export class ChessScene {
 
     anim.elapsed += dt;
     const t = Math.min(1, anim.elapsed / anim.duration);
-    const dir = new THREE.Vector3().subVectors(anim.to, anim.from).normalize();
+    const rawDir = new THREE.Vector3().subVectors(anim.to, anim.from);
+    const dir = rawDir.lengthSq() > 0.0001 ? rawDir.normalize() : new THREE.Vector3(0, 0, -1);
     const isCapture = Boolean(anim.victimMesh && anim.victimColor);
     const baseYaw = facingYaw(anim.attackerColor);
 
@@ -411,128 +479,206 @@ export class ChessScene {
       anim.attackerMesh.position.y = Math.sin(t * Math.PI) * 0.45;
     } else {
       const fxPos = anim.victimPos ?? anim.to;
-      // Subtle victim stagger/tremble before impact
-      if (!anim.impactFired && anim.victimMesh && t > 0.18) {
-        const shiver = Math.sin(t * 75) * 0.055;
-        anim.victimMesh.position.set(fxPos.x + shiver, 0, fxPos.z - shiver * 0.6);
-        anim.victimMesh.rotation.x = anim.victimColor === 'w' ? 0.12 : -0.12;
+
+      // Trigger initial wuxia qi-gathering aura around attacker
+      if (!anim.chargeFired && t >= 0.04) {
+        anim.chargeFired = true;
+        this.fx.spawnQiCharge(anim.from, anim.attackerColor, anim.attackerType === 'k' || anim.attackerType === 'q' ? 1.2 : 0.95);
+      }
+
+      // Face attacker toward victim during the martial arts duel, and victim faces attacker in alarm
+      if (t < 0.86) {
+        anim.attackerMesh.rotation.y = anim.duelYaw;
+      } else {
+        const settleT = (t - 0.86) / 0.14;
+        const delta = Math.atan2(Math.sin(baseYaw - anim.duelYaw), Math.cos(baseYaw - anim.duelYaw));
+        anim.attackerMesh.rotation.y = anim.duelYaw + delta * settleT;
+      }
+
+      if (!anim.impactFired && anim.victimMesh) {
+        anim.victimMesh.rotation.y = anim.victimYaw;
+        if (t > 0.25) {
+          const intensity = Math.min(1, (t - 0.25) / 0.35);
+          const shiver = Math.sin(t * 85) * 0.065 * intensity;
+          anim.victimMesh.position.set(fxPos.x + shiver, 0, fxPos.z - shiver * 0.6);
+          anim.victimMesh.rotation.x = 0.18 * intensity;
+        }
       }
 
       switch (anim.attackerType) {
         case 'p': {
-          // Foot soldier: crouch windup, then aggressive forward spear lunge
-          if (t < 0.28) {
-            const p = t / 0.28;
-            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.22);
-            anim.attackerMesh.rotation.x = -0.14 * p;
-          } else {
-            const p = Math.min(1, (t - 0.28) / 0.36);
+          // Pawn ("回馬破甲槍"): low qi stance -> agile dash + spinning rapid triple spear thrust -> crisp landing
+          if (t < 0.26) {
+            const p = t / 0.26;
+            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.3);
+            anim.attackerMesh.position.y = 0;
+            anim.attackerMesh.rotation.x = -0.18 * p;
+          } else if (t < 0.68) {
+            const p = (t - 0.26) / 0.42;
             const ease = p * p;
+            const strikePoint = anim.from.clone().lerp(fxPos, 0.72);
+            const thrustPulse = Math.sin(p * Math.PI * 3) * 0.14;
             anim.attackerMesh.position.lerpVectors(
-              anim.from.clone().addScaledVector(dir, -0.22),
-              anim.to,
+              anim.from.clone().addScaledVector(dir, -0.3),
+              strikePoint,
               ease,
             );
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.35;
-            anim.attackerMesh.rotation.x = 0.28 * Math.sin(p * Math.PI);
-            if (p >= 0.82) this.triggerImpact(anim);
-          }
-          break;
-        }
-        case 'n': {
-          // Mounted cavalry: rear up, parabolic leap overhead, lance dive & hoof slam
-          if (t < 0.2) {
-            const p = t / 0.2;
-            anim.attackerMesh.position.copy(anim.from);
-            anim.attackerMesh.position.y = p * 0.25;
-            anim.attackerMesh.rotation.x = 0.34 * p;
+            anim.attackerMesh.position.addScaledVector(dir, thrustPulse);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.42;
+            anim.attackerMesh.rotation.x = 0.34 * Math.sin(p * Math.PI);
+            anim.attackerMesh.rotation.y = anim.duelYaw + Math.sin(p * Math.PI * 3) * 0.35;
+            if (!anim.specialFired && p >= 0.45) {
+              anim.specialFired = true;
+              this.fx.spawnSpearThrust(anim.attackerMesh.position, fxPos, anim.attackerColor);
+            }
+            if (p >= 0.92) this.triggerImpact(anim);
           } else {
-            const moveT = Math.min(1, (t - 0.2) / 0.56);
-            const ease = moveT * moveT * (3 - 2 * moveT);
-            anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
-            anim.attackerMesh.position.y = Math.sin(moveT * Math.PI) * 3.25;
-            anim.attackerMesh.rotation.x = moveT < 0.45 ? 0.28 : -0.36 * Math.sin(((moveT - 0.45) / 0.55) * Math.PI);
-            if (t >= 0.66) this.triggerImpact(anim);
+            this.triggerImpact(anim);
+            const p = (t - 0.68) / 0.32;
+            const ease = 1 - Math.pow(1 - p, 3);
+            const strikePoint = anim.from.clone().lerp(fxPos, 0.72);
+            anim.attackerMesh.position.lerpVectors(strikePoint, anim.to, ease);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.24;
+            anim.attackerMesh.rotation.x = (1 - ease) * 0.15;
           }
           break;
         }
         case 'r': {
-          // Heavy tower guard: brace back, ram forward, jump slightly & slam warhammer down
-          if (t < 0.26) {
-            const p = t / 0.26;
-            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.5);
-            anim.attackerMesh.rotation.x = 0.16 * p;
-          } else {
-            const p = Math.min(1, (t - 0.26) / 0.42);
-            const ease = p * p;
+          // Rook ("泰山壓頂鎚"): deep horse stance -> high acrobatic flip leap -> earth-shattering hammer drop
+          if (t < 0.24) {
+            const p = t / 0.24;
+            anim.attackerMesh.position.copy(anim.from).addScaledVector(dir, -p * 0.38);
+            anim.attackerMesh.position.y = 0;
+            anim.attackerMesh.rotation.x = 0.22 * p;
+          } else if (t < 0.68) {
+            const p = (t - 0.24) / 0.44;
+            const ease = p * p * (3 - 2 * p);
             anim.attackerMesh.position.lerpVectors(
-              anim.from.clone().addScaledVector(dir, -0.5),
+              anim.from.clone().addScaledVector(dir, -0.38),
               anim.to,
               ease,
             );
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.62;
-            anim.attackerMesh.rotation.x = -0.35 * Math.sin(p * Math.PI);
-            if (p >= 0.88) this.triggerImpact(anim);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 2.55;
+            // Forward martial somersault slam
+            anim.attackerMesh.rotation.x = -p * Math.PI * 2;
+            if (p >= 0.92) this.triggerImpact(anim);
+          } else {
+            this.triggerImpact(anim);
+            const p = (t - 0.68) / 0.32;
+            anim.attackerMesh.position.copy(anim.to);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.14 * (1 - p);
+            anim.attackerMesh.rotation.x = -0.28 * (1 - p);
+          }
+          break;
+        }
+        case 'n': {
+          // Knight ("踏雲奔雷槍"): warhorse rears high -> qinggong cloud-stepping arc -> diving thunder lance strike
+          if (t < 0.24) {
+            const p = t / 0.24;
+            anim.attackerMesh.position.copy(anim.from);
+            anim.attackerMesh.position.y = p * 0.34;
+            anim.attackerMesh.rotation.x = 0.42 * p;
+          } else if (t < 0.72) {
+            const p = (t - 0.24) / 0.48;
+            const ease = p * p * (3 - 2 * p);
+            anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 3.35;
+            anim.attackerMesh.rotation.x = p < 0.45 ? 0.34 : -0.42 * Math.sin(((p - 0.45) / 0.55) * Math.PI);
+            if (!anim.specialFired && p >= 0.35) {
+              anim.specialFired = true;
+              this.fx.spawnRing(anim.attackerMesh.position, 0xffd27a, 1.8, 0.45, anim.attackerMesh.position.y);
+            }
+            if (p >= 0.9) this.triggerImpact(anim);
+          } else {
+            this.triggerImpact(anim);
+            const p = (t - 0.72) / 0.28;
+            anim.attackerMesh.position.copy(anim.to);
+            anim.attackerMesh.position.y = 0;
+            anim.attackerMesh.rotation.x = -0.22 * (1 - p);
           }
           break;
         }
         case 'b': {
-          // Cleric: levitate to summon twin sky beams of judgment, then glide gracefully onto the square
-          if (t < 0.5) {
-            const p = t / 0.5;
+          // Bishop ("太極八卦陣"): levitate -> manifest spinning Taiji Bagua array under victim -> Yin-Yang sky beams -> glide
+          if (!anim.specialFired && t >= 0.14) {
+            anim.specialFired = true;
+            this.fx.spawnBaguaArray(fxPos, anim.duration * 0.72);
+          }
+          if (t < 0.58) {
+            const p = t / 0.58;
             anim.attackerMesh.position.copy(anim.from);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.72;
-            anim.attackerMesh.rotation.y = baseYaw + Math.sin(p * Math.PI) * 0.22;
-            if (t >= 0.32) this.triggerImpact(anim);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.95;
+            anim.attackerMesh.rotation.y = anim.duelYaw + Math.sin(p * Math.PI * 2) * 0.28;
+            if (t >= 0.48) this.triggerImpact(anim);
           } else {
-            const p = (t - 0.5) / 0.5;
+            this.triggerImpact(anim);
+            const p = (t - 0.58) / 0.42;
             const ease = 1 - Math.pow(1 - p, 3);
             anim.attackerMesh.position.lerpVectors(anim.from, anim.to, ease);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.28;
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.42;
           }
           break;
         }
         case 'q': {
-          // Queen: graceful ascent, spinning royal vortex dance, sweeping downward burst
-          if (t < 0.52) {
-            const p = t / 0.52;
-            anim.attackerMesh.position.lerpVectors(anim.from, anim.to, p * 0.5);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI * 0.5) * 1.65;
-            anim.attackerMesh.rotation.y = baseYaw + p * Math.PI * 3;
-          } else {
-            const p = (t - 0.52) / 0.48;
-            const ease = p * p;
-            anim.attackerMesh.position.lerpVectors(
-              anim.from.clone().lerp(anim.to, 0.5),
-              anim.to,
-              ease,
+          // Queen ("天女飛花劍舞"): qinggong ascent -> orbiting whirlwind dance around victim -> converging sword storm
+          if (t < 0.62) {
+            const p = t / 0.62;
+            const orbitCenter = anim.from.clone().lerp(fxPos, Math.min(1, p * 1.45));
+            const orbitRadius = (1 - p * 0.65) * 0.95;
+            const ang = p * Math.PI * 3.5;
+            anim.attackerMesh.position.set(
+              orbitCenter.x + Math.cos(ang) * orbitRadius * Math.sin(p * Math.PI),
+              Math.sin(p * Math.PI * 0.75) * 1.85,
+              orbitCenter.z + Math.sin(ang) * orbitRadius * Math.sin(p * Math.PI),
             );
-            anim.attackerMesh.position.y = (1 - ease) * 1.65;
-            anim.attackerMesh.rotation.y = baseYaw;
-            anim.attackerMesh.rotation.x = -0.2 * Math.sin(p * Math.PI);
-            if (t >= 0.68) this.triggerImpact(anim);
+            anim.attackerMesh.rotation.y = anim.duelYaw + p * Math.PI * 6;
+            if (!anim.specialFired && p >= 0.52) {
+              anim.specialFired = true;
+              this.fx.spawnQueenVortex(fxPos, anim.attackerColor);
+            }
+          } else {
+            const p = (t - 0.62) / 0.38;
+            const ease = p * p;
+            const startDrop = anim.attackerMesh.position.clone();
+            anim.attackerMesh.position.lerpVectors(startDrop, anim.to, Math.min(1, ease * 1.35));
+            anim.attackerMesh.position.y = Math.max(0, (1 - Math.min(1, p * 1.4)) * 1.35);
+            anim.attackerMesh.rotation.x = -0.26 * Math.sin(p * Math.PI);
+            if (p >= 0.25) this.triggerImpact(anim);
           }
           break;
         }
         default: {
-          // King: regal advance, pause briefly upright, decisive overhead greatsword execution slash
-          if (t < 0.38) {
-            const p = t / 0.38;
+          // King ("皇極霸天斬"): regal stride -> dramatic sword-raised pause -> decisive overhead execution cleave
+          const approachPos = anim.to.clone().addScaledVector(dir, -0.78);
+          if (t < 0.34) {
+            const p = t / 0.34;
             const ease = p * p * (3 - 2 * p);
-            anim.attackerMesh.position.lerpVectors(anim.from, anim.to.clone().addScaledVector(dir, -0.55), ease);
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.55;
+            anim.attackerMesh.position.lerpVectors(anim.from, approachPos, ease);
+            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.36;
             anim.attackerMesh.rotation.x = 0.22 * p;
-          } else {
-            const p = Math.min(1, (t - 0.38) / 0.42);
+          } else if (t < 0.52) {
+            // Dramatic wuxia poise before the supreme cleave
+            const p = (t - 0.34) / 0.18;
+            anim.attackerMesh.position.copy(approachPos);
+            anim.attackerMesh.position.y = p * 0.45;
+            anim.attackerMesh.rotation.x = 0.22 + 0.24 * p;
+            if (!anim.specialFired && p >= 0.35) {
+              anim.specialFired = true;
+              this.fx.spawnQiCharge(approachPos, anim.attackerColor, 1.35);
+            }
+          } else if (t < 0.76) {
+            const p = (t - 0.52) / 0.24;
             const ease = p * p;
-            anim.attackerMesh.position.lerpVectors(
-              anim.to.clone().addScaledVector(dir, -0.55),
-              anim.to,
-              ease,
-            );
-            anim.attackerMesh.position.y = Math.sin(p * Math.PI) * 0.32;
-            anim.attackerMesh.rotation.x = -0.34 * Math.sin(p * Math.PI);
-            if (p >= 0.68) this.triggerImpact(anim);
+            anim.attackerMesh.position.lerpVectors(approachPos, anim.to, ease);
+            anim.attackerMesh.position.y = (1 - ease) * 0.45;
+            anim.attackerMesh.rotation.x = 0.46 - 0.88 * ease;
+            if (p >= 0.72) this.triggerImpact(anim);
+          } else {
+            this.triggerImpact(anim);
+            const p = (t - 0.76) / 0.24;
+            anim.attackerMesh.position.copy(anim.to);
+            anim.attackerMesh.position.y = 0;
+            anim.attackerMesh.rotation.x = -0.42 * (1 - p);
           }
           break;
         }
@@ -543,6 +689,14 @@ export class ChessScene {
       if (isCapture) this.triggerImpact(anim);
       anim.attackerMesh.position.copy(anim.to);
       anim.attackerMesh.rotation.set(0, baseYaw, 0);
+
+      if (isCapture && this.savedCamPos && this.savedCamTarget) {
+        this.restoreCamPos = this.savedCamPos.clone();
+        this.restoreCamTarget = this.savedCamTarget.clone();
+        this.savedCamPos = null;
+        this.savedCamTarget = null;
+      }
+
       const done = anim.onComplete;
       this.activeAnim = null;
       done();
@@ -553,7 +707,35 @@ export class ChessScene {
     this.rafId = requestAnimationFrame(this.animate);
     const dt = Math.min(0.05, this.clock.getDelta());
 
-    if (this.cameraTargetPos) {
+    // Handle wuxia hit-stop (brief slow-motion freeze on impact)
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.fx.update(dt * 0.35);
+    } else {
+      this.updateAnimation(dt);
+      this.fx.update(dt);
+    }
+
+    // Dynamic camera transitions: duel close-up -> restore player camera -> side flip
+    if (this.activeAnim?.duelCamPos && this.activeAnim.duelCamTarget) {
+      const lerpAlpha = Math.min(1, dt * 6.2);
+      this.camera.position.lerp(this.activeAnim.duelCamPos, lerpAlpha);
+      this.baseCamTargetOffset.lerp(this.activeAnim.duelCamTarget, lerpAlpha);
+    } else if (this.restoreCamPos && this.restoreCamTarget) {
+      const lerpAlpha = Math.min(1, dt * 5.2);
+      this.camera.position.lerp(this.restoreCamPos, lerpAlpha);
+      this.baseCamTargetOffset.lerp(this.restoreCamTarget, lerpAlpha);
+      if (
+        this.camera.position.distanceTo(this.restoreCamPos) < 0.08 &&
+        this.baseCamTargetOffset.distanceTo(this.restoreCamTarget) < 0.05
+      ) {
+        this.camera.position.copy(this.restoreCamPos);
+        this.baseCamTargetOffset.copy(this.restoreCamTarget);
+        this.restoreCamPos = null;
+        this.restoreCamTarget = null;
+        this.controls.enabled = true;
+      }
+    } else if (this.cameraTargetPos) {
       this.camera.position.lerp(this.cameraTargetPos, Math.min(1, dt * 4.5));
       if (this.camera.position.distanceTo(this.cameraTargetPos) < 0.08) {
         this.camera.position.copy(this.cameraTargetPos);
@@ -561,9 +743,7 @@ export class ChessScene {
       }
     }
 
-    this.updateAnimation(dt);
     this.garden.update(dt);
-    this.fx.update(dt);
 
     const shake = this.fx.getShakeOffset();
     this.controls.target.copy(this.baseCamTargetOffset).add(shake);

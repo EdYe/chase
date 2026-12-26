@@ -30,9 +30,12 @@ const volumeSlider = document.getElementById('volume-slider') as HTMLInputElemen
 const capturedByWhite = document.getElementById('captured-by-white') as HTMLDivElement;
 const capturedByBlack = document.getElementById('captured-by-black') as HTMLDivElement;
 const moveHistoryEl = document.getElementById('move-history') as HTMLDivElement;
-const captureBanner = document.getElementById('capture-banner') as HTMLDivElement;
+const wuxiaCutin = document.getElementById('wuxia-cutin') as HTMLDivElement;
+const wuxiaFlash = document.getElementById('wuxia-flash') as HTMLDivElement;
+const wuxiaSeal = document.getElementById('wuxia-seal') as HTMLSpanElement;
+const wuxiaSkillTitle = document.getElementById('wuxia-skill-title') as HTMLSpanElement;
 const captureBannerIcon = document.getElementById('capture-banner-icon') as HTMLSpanElement;
-const captureBannerText = document.getElementById('capture-banner-text') as HTMLSpanElement;
+const captureBannerText = document.getElementById('capture-banner-text') as HTMLDivElement;
 const audioPrompt = document.getElementById('audio-prompt') as HTMLDivElement;
 const promotionModal = document.getElementById('promotion-modal') as HTMLDivElement;
 const gameoverModal = document.getElementById('gameover-modal') as HTMLDivElement;
@@ -129,14 +132,36 @@ function renderHUD(snap: MatchSnapshot): void {
 function showCaptureBanner(attacker: PieceType, victim: PieceType, color: PieceColor): void {
   const atk = getPieceProfile(attacker);
   const vic = getPieceProfile(victim);
-  captureBannerIcon.textContent = getPieceGlyph(color, attacker);
-  captureBannerText.textContent = `${atk.nameZh} · ${atk.skillNameZh} ${vic.nameZh}`;
-  captureBanner.classList.remove('hidden');
+  const sideLabel = color === 'w' ? '白方' : '黑方';
 
+  wuxiaSeal.textContent = atk.sealChar;
+  captureBannerIcon.textContent = getPieceGlyph(color, attacker);
+  wuxiaSkillTitle.textContent = atk.skillNameZh;
+  captureBannerText.textContent = `${sideLabel} ${atk.wuxiaTitleZh} · ${atk.skillSubtitleZh} ➔ 斬殺 ${vic.nameZh}`;
+
+  wuxiaFlash.classList.remove('active');
+  wuxiaCutin.classList.add('hidden');
+  void wuxiaCutin.offsetWidth;
+  wuxiaCutin.classList.remove('hidden');
+
+  if (bannerTimer !== null) {
+    window.clearTimeout(bannerTimer);
+    bannerTimer = null;
+  }
+}
+
+function hideCaptureBannerDelayed(delayMs = 360): void {
   if (bannerTimer !== null) window.clearTimeout(bannerTimer);
   bannerTimer = window.setTimeout(() => {
-    captureBanner.classList.add('hidden');
-  }, 1650);
+    wuxiaCutin.classList.add('hidden');
+    bannerTimer = null;
+  }, delayMs);
+}
+
+function triggerWuxiaImpactFlash(): void {
+  wuxiaFlash.classList.remove('active');
+  void wuxiaFlash.offsetWidth;
+  wuxiaFlash.classList.add('active');
 }
 
 function showGameOverIfNeeded(snap: MatchSnapshot): void {
@@ -166,14 +191,21 @@ function animateMove(move: MoveDescriptor): void {
     attackerColor: move.attackerColor,
     capturedSquare: move.capturedSquare,
     victimColor: move.victimColor,
-    onImpact: () => {
+    onCaptureStart: () => {
       if (move.capturedType) {
-        sound.playCapture(move.attackerType);
         showCaptureBanner(move.attackerType, move.capturedType, move.attackerColor);
       }
     },
+    onImpact: () => {
+      if (move.capturedType) {
+        sound.playCapture(move.attackerType);
+        triggerWuxiaImpactFlash();
+      }
+    },
     onComplete: () => {
-      if (!move.capturedType) {
+      if (move.capturedType) {
+        hideCaptureBannerDelayed(360);
+      } else {
         sound.playMove();
       }
       scene.syncBoard(match.getGame());
@@ -345,7 +377,7 @@ function handleActionResult(result: ReturnType<ChessMatch['clickSquare']>): void
       closeReview();
       promotionModal.classList.add('hidden');
       gameoverModal.classList.add('hidden');
-      captureBanner.classList.add('hidden');
+      wuxiaCutin.classList.add('hidden');
       scene.clearEffects();
       scene.syncBoard(match.getGame());
       viewSide = match.getPlayerSide();
